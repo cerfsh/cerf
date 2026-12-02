@@ -90,6 +90,12 @@ pub fn compile(pattern: &str, ignore_case: bool) -> Result<Regex, StrError> {
         .map_err(|error| StrError::usage(format!("invalid pattern: {}", error)))
 }
 
+/// True when the token is a signed integer, so negative operands such as
+/// `str.slice -1` are not mistaken for options.
+pub fn is_signed_integer(value: &str) -> bool {
+    value.parse::<isize>().is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +120,13 @@ mod tests {
     #[test]
     fn carriage_returns_are_stripped_with_the_newline() {
         assert_eq!(split_lines("a\r\nb\r\n"), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn signed_integers_are_recognized() {
+        assert!(is_signed_integer("-1"));
+        assert!(is_signed_integer("42"));
+        assert!(!is_signed_integer("4x"));
+        assert!(!is_signed_integer("--"));
     }
 }

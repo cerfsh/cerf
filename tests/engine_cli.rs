@@ -1608,3 +1608,58 @@ fn string_count_rejects_an_invalid_regex() {
         .expect("run cerf");
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn string_split_and_join_round_trip_a_pipeline() {
+    let output = cerf()
+        .args(["-c", "str.split , a,b,c | str.join -"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a-b-c\n");
+
+    let characters = cerf()
+        .args(["-c", "str.split '' abc"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&characters.stdout), "a\nb\nc\n");
+
+    let limited = cerf()
+        .args(["-c", "str.split -n 2 , a,b,c"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&limited.stdout), "a\nb,c\n");
+
+    let regex = cerf()
+        .args(["-c", "str.split -r '[0-9]+' 'a1b22c'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&regex.stdout), "a\nb\nc\n");
+
+    let stdin = cerf()
+        .args(["-c", "io.printf 'a\\nb\\n' | str.join ,"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&stdin.stdout), "a,b\n");
+}
+
+#[test]
+fn string_slice_uses_character_indexes() {
+    let output = cerf()
+        .args(["-c", "str.slice -n 3 1 abcdef"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "bcd\n");
+
+    let negative = cerf()
+        .args(["-c", "str.slice -2 abcdef"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&negative.stdout), "ef\n");
+
+    let empty = cerf()
+        .args(["-c", "str.slice -n 0 1 abc"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&empty.stdout), "\n");
+}
