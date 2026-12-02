@@ -33,6 +33,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   without read-ahead, so a temporary redirect's bytes are not handed to a later
   command and a predicate on a pipe leaves unread records for later commands.
   A redirect that stays open also keeps its unread lines.
+- String predicates exit 2 when standard input cannot be read, so status 1
+  only means that no input matched.
 - `str.unescape` requires ASCII hexadecimal digits in JSON and URL escapes, and
   applies shell quoting rules to backslash escapes, including an unquoted
   backslash-newline line continuation.

@@ -12,21 +12,21 @@ pub const COMMAND_INFO_LEN: CommandInfo = CommandInfo {
 pub const COMMAND_INFO_STARTS: CommandInfo = CommandInfo {
     name: "str.starts",
     description: "Test whether strings start with a prefix.",
-    usage: "str.starts [-i] PREFIX [STRING...]\n\nPrint nothing. Exit 0 when any input starts with PREFIX, 1 otherwise.\nWith no STRING, read standard input line by line.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
+    usage: "str.starts [-i] PREFIX [STRING...]\n\nPrint nothing. Exit 0 when any input starts with PREFIX, 1 when none\ndoes, and 2 on error. With no STRING, read standard input line by\nline.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
     run: run_starts,
 };
 
 pub const COMMAND_INFO_ENDS: CommandInfo = CommandInfo {
     name: "str.ends",
     description: "Test whether strings end with a suffix.",
-    usage: "str.ends [-i] SUFFIX [STRING...]\n\nPrint nothing. Exit 0 when any input ends with SUFFIX, 1 otherwise.\nWith no STRING, read standard input line by line.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
+    usage: "str.ends [-i] SUFFIX [STRING...]\n\nPrint nothing. Exit 0 when any input ends with SUFFIX, 1 when none\ndoes, and 2 on error. With no STRING, read standard input line by\nline.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
     run: run_ends,
 };
 
 pub const COMMAND_INFO_CONTAINS: CommandInfo = CommandInfo {
     name: "str.contains",
     description: "Test whether strings contain a substring.",
-    usage: "str.contains [-i] NEEDLE [STRING...]\n\nPrint nothing. Exit 0 when any input contains NEEDLE, 1 otherwise.\nWith no STRING, read standard input line by line.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
+    usage: "str.contains [-i] NEEDLE [STRING...]\n\nPrint nothing. Exit 0 when any input contains NEEDLE, 1 when none\ndoes, and 2 on error. With no STRING, read standard input line by\nline.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
     run: run_contains,
 };
 

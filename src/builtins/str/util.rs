@@ -21,7 +21,7 @@ impl StrError {
 
     pub fn runtime(message: impl Into<String>) -> Self {
         Self {
-            code: 1,
+            code: 2,
             message: message.into(),
         }
     }
@@ -270,5 +270,10 @@ mod tests {
         assert!(is_signed_integer("42"));
         assert!(!is_signed_integer("4x"));
         assert!(!is_signed_integer("--"));
+    }
+
+    #[test]
+    fn runtime_errors_are_not_reported_as_no_match() {
+        assert_eq!(StrError::runtime("unreadable").code, 2);
     }
 }

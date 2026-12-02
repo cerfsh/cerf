@@ -6,14 +6,14 @@ use regex::Regex;
 pub const COMMAND_INFO_SEARCH: CommandInfo = CommandInfo {
     name: "str.search",
     description: "Search strings for a literal substring.",
-    usage: "str.search [-i] NEEDLE [STRING...]\n\nPrint each input containing NEEDLE. With no STRING, read standard\ninput line by line. Exits 0 when something matched, 1 otherwise.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
+    usage: "str.search [-i] NEEDLE [STRING...]\n\nPrint each input containing NEEDLE. With no STRING, read standard\ninput line by line. Exits 0 when something matched, 1 when nothing\ndid, and 2 on error.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
     run: run_search,
 };
 
 pub const COMMAND_INFO_MATCH: CommandInfo = CommandInfo {
     name: "str.match",
     description: "Match strings against a regular expression.",
-    usage: "str.match [-i] REGEX [STRING...]\n\nPrint each input matching REGEX. With no STRING, read standard input\nline by line. Exits 0 when something matched, 1 otherwise.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
+    usage: "str.match [-i] REGEX [STRING...]\n\nPrint each input matching REGEX. With no STRING, read standard input\nline by line. Exits 0 when something matched, 1 when nothing did,\nand 2 on error.\n\nOptions:\n  -i, --ignore-case  Match case-insensitively",
     run: run_match,
 };
 

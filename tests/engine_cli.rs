@@ -1914,6 +1914,21 @@ fn string_predicate_leaves_unread_pipe_records_for_later_commands() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[second]\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn string_predicate_read_error_is_not_a_no_match() {
+    let output = cerf()
+        .args(["-c", "str.contains needle < /"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("read error"),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn string_stdin_keeps_a_trailing_carriage_return() {
     use std::io::Write;
