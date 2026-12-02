@@ -1860,11 +1860,9 @@ fn string_stdin_does_not_leak_a_redirect_into_later_reads() {
     let output = cerf()
         .args([
             "-c",
-            &format!(
-                "str.contains needle < {}; io.read x; io.echo \"x=[$x]\"",
-                path.display()
-            ),
+            "str.contains needle < input.txt; io.read x; io.echo \"x=[$x]\"",
         ])
+        .current_dir(directory.path())
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run cerf");
@@ -1874,11 +1872,9 @@ fn string_stdin_does_not_leak_a_redirect_into_later_reads() {
     let output = cerf()
         .args([
             "-c",
-            &format!(
-                "if true {{ str.contains needle; io.read x; io.echo \"x=[$x]\" }} < {}",
-                path.display()
-            ),
+            "if true { str.contains needle; io.read x; io.echo \"x=[$x]\" } < input.txt",
         ])
+        .current_dir(directory.path())
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run cerf");
