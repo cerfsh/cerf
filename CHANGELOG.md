@@ -22,6 +22,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `str.count` (#8). Commands take operands or read standard input line by
   line; literal matching is the default and `-r`/`--regex` selects patterns.
 
+### Fixed
+
+- `str.*` reads standard input one line at a time instead of buffering it all,
+  stops predicates at an early match, and keeps a trailing carriage return that
+  is not part of a CRLF delimiter.
+- `str.unescape` requires ASCII hexadecimal digits in JSON and URL escapes, and
+  applies shell quoting rules to backslash escapes.
+
 ## [0.3.3] - 2026-11-28
 
 The low-priority correctness sweep: argument, path, and file handling now
