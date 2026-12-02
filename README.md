@@ -122,7 +122,7 @@ str.contains pinned notes  # exits 1
 str.escape url 'a b'       # a%20b
 ```
 
-Matching is literal by default; pass `-r` / `--regex` where supported to use a pattern. `str.starts`, `str.ends`, and `str.contains` print nothing and report the result through their exit status. Usage and pattern errors exit with status 2, so a predicate's status 1 always means "no match". `str.slice` and `str.len` count UTF-8 characters, not bytes.
+Matching is literal by default; pass `-r` / `--regex` where supported to use a pattern. `str.starts`, `str.ends`, and `str.contains` print nothing and report the result through their exit status. Usage and pattern errors exit with status 2; status 1 means either no input matched or a runtime error occurred, such as a failure to read standard input. `str.slice` and `str.len` count UTF-8 characters, not bytes.
 
 ## Scripting Best Practices
 
