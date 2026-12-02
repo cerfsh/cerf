@@ -1745,3 +1745,73 @@ fn string_unescape_rejects_invalid_escapes() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn string_commands_are_registered() {
+    for name in [
+        "str.search",
+        "str.match",
+        "str.replace",
+        "str.slice",
+        "str.split",
+        "str.join",
+        "str.trim",
+        "str.case",
+        "str.escape",
+        "str.unescape",
+        "str.len",
+        "str.starts",
+        "str.ends",
+        "str.contains",
+        "str.count",
+    ] {
+        let output = cerf()
+            .args(["-c", &format!("sys.type {name}")])
+            .output()
+            .expect("run cerf");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("is a shell builtin"),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+#[test]
+fn string_len_counts_characters() {
+    let output = cerf()
+        .args(["-c", "str.len 'héllo'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "5\n");
+
+    let stdin = cerf()
+        .args(["-c", "io.printf 'ab\\né\\n' | str.len"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&stdin.stdout), "2\n1\n");
+}
+
+#[test]
+fn string_predicates_report_match_status() {
+    for (script, expected) in [
+        ("str.starts pre prelude", 0),
+        ("str.starts pre lude", 1),
+        ("str.starts -i PRE prelude", 0),
+        ("str.ends ing testing", 0),
+        ("str.ends ing tested", 1),
+        ("str.contains ell hello", 0),
+        ("str.contains zzz hello", 1),
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(output.status.code(), Some(expected), "{script}");
+        assert!(output.stdout.is_empty(), "{script} printed output");
+    }
+
+    let stdin = cerf()
+        .args(["-c", "io.printf 'alpha\\nbeta\\n' | str.contains et"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(stdin.status.code(), Some(0));
+}
