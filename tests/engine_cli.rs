@@ -1950,6 +1950,40 @@ fn string_predicate_leaves_unread_pipe_records_for_later_commands() {
 
 #[cfg(unix)]
 #[test]
+fn string_write_failure_leaves_unread_pipe_records_for_later_commands() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args([
+            "-c",
+            "str.join , > /dev/full; io.read x; io.echo \"x=[$x]\"",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    // A record large enough to make the buffered writer report the failed
+    // write before the rest of the input has been visited.
+    let first = "x".repeat(20_000);
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(format!("{first}\nsecond\nthird\n").as_bytes())
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[second]\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("write error"),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn string_predicate_read_error_is_not_a_no_match() {
     let output = cerf()
         .args(["-c", "str.contains needle < /"])

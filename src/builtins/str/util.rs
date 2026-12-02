@@ -72,28 +72,11 @@ impl Default for LineSink {
 
 /// Visit each input in turn: the operands, or standard input one line at a
 /// time when there are none. Returning `false` from `visit` stops early.
-pub fn for_each_input<F>(operands: &[String], visit: F) -> Result<(), StrError>
-where
-    F: FnMut(&str) -> Result<bool, StrError>,
-{
-    for_each_input_inner(operands, false, visit)
-}
-
-/// Like [`for_each_input`], but `visit` may stop early. On a non-seekable
-/// stream the reader does not read ahead, so records it did not visit stay
-/// available to later commands.
-pub fn for_each_input_early<F>(operands: &[String], visit: F) -> Result<(), StrError>
-where
-    F: FnMut(&str) -> Result<bool, StrError>,
-{
-    for_each_input_inner(operands, true, visit)
-}
-
-fn for_each_input_inner<F>(
-    operands: &[String],
-    early_stop: bool,
-    mut visit: F,
-) -> Result<(), StrError>
+///
+/// A stream that cannot rewind is read without read-ahead, so records the
+/// visitor did not reach, whether it stopped early or failed, stay available
+/// to later commands.
+pub fn for_each_input<F>(operands: &[String], mut visit: F) -> Result<(), StrError>
 where
     F: FnMut(&str) -> Result<bool, StrError>,
 {
@@ -110,11 +93,12 @@ where
         Stdin::open().map_err(|error| StrError::runtime(format!("read error: {}", error)))?;
     let seekable = source.is_seekable();
     // A stream that cannot rewind must not read past the line the visitor
-    // stops on; one-byte reads leave the rest of the descriptor untouched.
-    let mut reader = if early_stop && !seekable {
-        io::BufReader::with_capacity(1, source)
-    } else {
+    // stops on, even when it stops because a write failed; one-byte reads
+    // leave the rest of the descriptor untouched.
+    let mut reader = if seekable {
         io::BufReader::new(source)
+    } else {
+        io::BufReader::with_capacity(1, source)
     };
     let outcome = visit_lines(&mut reader, visit);
     if seekable {
