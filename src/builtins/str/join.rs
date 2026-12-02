@@ -1,6 +1,7 @@
 use crate::builtins::registry::CommandInfo;
 use crate::builtins::str::util::{self, StrError};
 use crate::engine::state::{ExecutionResult, ShellState};
+use std::io::{self, Write};
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "str.join",
@@ -32,12 +33,33 @@ fn join(args: &[String]) -> util::Outcome {
     let Some(separator) = positionals.first() else {
         return Err(StrError::usage("missing SEP"));
     };
-    let inputs = util::read_inputs(&positionals[1..])?;
-    let joined = join_inputs(&inputs, separator);
-    util::write_lines([joined])?;
+    write_joined(&positionals[1..], separator)
+}
+
+/// Write each input as it arrives instead of retaining the whole stream and
+/// the joined result.
+fn write_joined(inputs: &[String], separator: &str) -> util::Outcome {
+    let stdout = io::stdout();
+    let mut handle = stdout.lock();
+    let mut first = true;
+    util::for_each_input(inputs, |input| {
+        if !first {
+            write!(handle, "{}", separator)
+                .map_err(|error| StrError::runtime(format!("write error: {}", error)))?;
+        }
+        first = false;
+        write!(handle, "{}", input)
+            .map_err(|error| StrError::runtime(format!("write error: {}", error)))?;
+        Ok(true)
+    })?;
+    writeln!(handle).map_err(|error| StrError::runtime(format!("write error: {}", error)))?;
+    handle
+        .flush()
+        .map_err(|error| StrError::runtime(format!("write error: {}", error)))?;
     Ok(0)
 }
 
+#[cfg(test)]
 fn join_inputs(inputs: &[String], separator: &str) -> String {
     inputs.join(separator)
 }

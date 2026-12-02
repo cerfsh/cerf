@@ -24,6 +24,7 @@ pub mod registry;
 pub mod set;
 pub mod shift;
 pub mod source;
+pub mod stdin;
 pub mod str;
 pub mod system;
 pub mod test_cmd;

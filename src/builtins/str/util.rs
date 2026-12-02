@@ -1,6 +1,7 @@
+use crate::builtins::stdin::Stdin;
 use crate::engine::ExecutionResult;
 use regex::{Regex, RegexBuilder};
-use std::io::{self, BufRead, Read, Seek, Write};
+use std::io::{self, BufRead, Write};
 
 /// An error raised by a `str.*` command, carrying the status it should exit
 /// with so usage failures can be told apart from "no match".
@@ -69,65 +70,30 @@ impl Default for LineSink {
     }
 }
 
-/// Standard input read through its own descriptor.
-///
-/// `io::stdin()` keeps one process-wide buffer that outlives descriptor
-/// redirection: a command that reads ahead from a temporary redirect would
-/// leave those bytes for the next command to consume from a different source.
-/// Reading a copy of the descriptor keeps any read-ahead with this command.
-struct DirectStdin(std::fs::File);
-
-impl DirectStdin {
-    fn open() -> Result<Self, StrError> {
-        stdin_file()
-            .map(Self)
-            .map_err(|error| StrError::runtime(format!("read error: {}", error)))
-    }
-
-    /// Give read-ahead back to a seekable source so a redirect that stays
-    /// open for several commands (`{ …; … } < file`) is not shortened.
-    fn rewind(&mut self, offset: u64) {
-        // Pipes and terminals cannot seek; the read already consumed those
-        // bytes, as it did before.
-        let _ = self.0.seek(io::SeekFrom::Current(-(offset as i64)));
-    }
-}
-
-impl Read for DirectStdin {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.0.read(buffer)
-    }
-}
-
-#[cfg(unix)]
-fn stdin_file() -> io::Result<std::fs::File> {
-    use std::os::fd::FromRawFd;
-
-    let stdin = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(0) });
-    stdin.try_clone()
-}
-
-#[cfg(windows)]
-fn stdin_file() -> io::Result<std::fs::File> {
-    use std::os::windows::io::FromRawHandle;
-    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
-
-    let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-    let stdin = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(handle) });
-    stdin.try_clone()
-}
-
-#[cfg(not(any(unix, windows)))]
-fn stdin_file() -> io::Result<std::fs::File> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "standard input is not supported on this platform",
-    ))
-}
-
 /// Visit each input in turn: the operands, or standard input one line at a
 /// time when there are none. Returning `false` from `visit` stops early.
-pub fn for_each_input<F>(operands: &[String], mut visit: F) -> Result<(), StrError>
+pub fn for_each_input<F>(operands: &[String], visit: F) -> Result<(), StrError>
+where
+    F: FnMut(&str) -> Result<bool, StrError>,
+{
+    for_each_input_inner(operands, false, visit)
+}
+
+/// Like [`for_each_input`], but `visit` may stop early. On a non-seekable
+/// stream the reader does not read ahead, so records it did not visit stay
+/// available to later commands.
+pub fn for_each_input_early<F>(operands: &[String], visit: F) -> Result<(), StrError>
+where
+    F: FnMut(&str) -> Result<bool, StrError>,
+{
+    for_each_input_inner(operands, true, visit)
+}
+
+fn for_each_input_inner<F>(
+    operands: &[String],
+    early_stop: bool,
+    mut visit: F,
+) -> Result<(), StrError>
 where
     F: FnMut(&str) -> Result<bool, StrError>,
 {
@@ -140,11 +106,22 @@ where
         return Ok(());
     }
 
-    let mut reader = io::BufReader::new(DirectStdin::open()?);
+    let mut source =
+        Stdin::open().map_err(|error| StrError::runtime(format!("read error: {}", error)))?;
+    let seekable = source.is_seekable();
+    // A stream that cannot rewind must not read past the line the visitor
+    // stops on; one-byte reads leave the rest of the descriptor untouched.
+    let mut reader = if early_stop && !seekable {
+        io::BufReader::with_capacity(1, source)
+    } else {
+        io::BufReader::new(source)
+    };
     let outcome = visit_lines(&mut reader, visit);
-    let unread = reader.buffer().len() as u64;
-    if unread > 0 {
-        reader.get_mut().rewind(unread);
+    if seekable {
+        let unread = reader.buffer().len() as u64;
+        if unread > 0 {
+            reader.get_mut().rewind(unread);
+        }
     }
     outcome
 }
@@ -192,21 +169,7 @@ where
     sink.finish()
 }
 
-/// The strings a command works on: its operands, or standard input split into
-/// lines when it has none. Use [`for_each_input`] unless the command needs the
-/// whole input, as `str.join` does.
-pub fn read_inputs(operands: &[String]) -> Result<Vec<String>, StrError> {
-    if !operands.is_empty() {
-        return Ok(operands.to_vec());
-    }
-
-    let mut raw = Vec::new();
-    io::stdin()
-        .read_to_end(&mut raw)
-        .map_err(|error| StrError::runtime(format!("read error: {}", error)))?;
-    Ok(split_lines(&String::from_utf8_lossy(&raw)))
-}
-
+#[cfg(test)]
 fn split_lines(text: &str) -> Vec<String> {
     if text.is_empty() {
         return Vec::new();
@@ -230,22 +193,6 @@ fn split_lines(text: &str) -> Vec<String> {
         lines.push(line.to_string());
     }
     lines
-}
-
-pub fn write_lines<I, S>(values: I) -> Result<(), StrError>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let stdout = io::stdout();
-    let mut handle = stdout.lock();
-    for value in values {
-        writeln!(handle, "{}", value.as_ref())
-            .map_err(|error| StrError::runtime(format!("write error: {}", error)))?;
-    }
-    handle
-        .flush()
-        .map_err(|error| StrError::runtime(format!("write error: {}", error)))
 }
 
 pub fn compile(pattern: &str, ignore_case: bool) -> Result<Regex, StrError> {

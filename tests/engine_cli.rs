@@ -1882,6 +1882,36 @@ fn string_stdin_does_not_leak_a_redirect_into_later_reads() {
         .output()
         .expect("run cerf");
     assert_eq!(output.status.code(), Some(0));
+
+    // `io.read` must not leave buffered bytes that `str.join` would print as
+    // if they came from its own standard input.
+    let output = cerf()
+        .args(["-c", &format!("io.read x < {}; str.join ,", path.display())])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "\n");
+}
+
+#[test]
+fn string_predicate_leaves_unread_pipe_records_for_later_commands() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args(["-c", "str.contains needle; io.read x; io.echo \"x=[$x]\""])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"needle\nsecond\n")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[second]\n");
 }
 
 #[test]

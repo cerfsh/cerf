@@ -81,7 +81,7 @@ fn predicate(kind: Kind, missing: &str, args: &[String]) -> util::Outcome {
     let matcher = util::compile(&expression, ignore_case)?;
 
     let mut found = false;
-    util::for_each_input(&rest[1..], |input| {
+    util::for_each_input_early(&rest[1..], |input| {
         if matcher.is_match(input) {
             found = true;
             Ok(false)
