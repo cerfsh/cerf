@@ -292,6 +292,9 @@ fn url_unescape(value: &str) -> Result<String, StrError> {
         let Some(hex) = value.get(index + 1..index + 3) else {
             return Err(StrError::usage("incomplete percent escape"));
         };
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(StrError::usage(format!("invalid percent escape: %{}", hex)));
+        }
         let byte = u8::from_str_radix(hex, 16)
             .map_err(|_| StrError::usage(format!("invalid percent escape: %{}", hex)))?;
         result.push(byte);
@@ -395,8 +398,16 @@ mod tests {
     #[test]
     fn url_unescaping_rejects_bad_escapes() {
         assert_eq!(url_unescape("%ZZ").unwrap_err().code, 2);
+        assert_eq!(url_unescape("%+A").unwrap_err().code, 2);
+        assert_eq!(url_unescape("%-A").unwrap_err().code, 2);
         assert_eq!(url_unescape("%2").unwrap_err().code, 2);
         assert_eq!(url_unescape("%FF").unwrap_err().code, 2);
+    }
+
+    #[test]
+    fn url_unescaping_decodes_ascii_hex_digits() {
+        assert_eq!(url_unescape("%0A").unwrap(), "\n");
+        assert_eq!(url_unescape("a%20b").unwrap(), "a b");
     }
 
     #[test]
