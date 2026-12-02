@@ -1562,3 +1562,49 @@ fn string_match_rejects_an_invalid_regex() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn string_count_and_replace_work_on_stdin() {
+    let counted = cerf()
+        .args(["-c", "io.printf 'a1b22c333' | str.count -r '[0-9]+'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(counted.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&counted.stdout), "3\n");
+
+    let replaced = cerf()
+        .args(["-c", "io.printf 'a1b22c333' | str.replace -r '[0-9]+' '#'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&replaced.stdout), "a#b#c#\n");
+}
+
+#[test]
+fn string_replace_keeps_literal_dollars_and_expands_regex_groups() {
+    let literal = cerf()
+        .args(["-c", "str.replace x '$1' x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&literal.stdout), "$1\n");
+
+    let regex = cerf()
+        .args(["-c", "str.replace -r '(\\w+)@(\\w+)' '$2:$1' user@host"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&regex.stdout), "host:user\n");
+
+    let first = cerf()
+        .args(["-c", "str.replace --first an X banana"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&first.stdout), "bXana\n");
+}
+
+#[test]
+fn string_count_rejects_an_invalid_regex() {
+    let output = cerf()
+        .args(["-c", "str.count -r '[' x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+}

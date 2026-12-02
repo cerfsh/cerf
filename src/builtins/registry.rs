@@ -74,6 +74,8 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::net::whoami::COMMAND_INFO,
     builtins::str::search::COMMAND_INFO_SEARCH,
     builtins::str::search::COMMAND_INFO_MATCH,
+    builtins::str::replace::COMMAND_INFO,
+    builtins::str::count::COMMAND_INFO,
 ];
 
 pub fn find_command(name: &str) -> Option<&'static CommandInfo> {
