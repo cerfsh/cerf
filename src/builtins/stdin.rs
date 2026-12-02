@@ -45,26 +45,34 @@ impl Stdin {
 
     /// Read one line, including its terminating newline, without reading
     /// ahead. This keeps later commands on the same descriptor from losing
-    /// bytes that belong to them.
+    /// bytes that belong to them. Interrupted reads are retried like the
+    /// buffered line reader does.
     pub fn read_line(&mut self, line: &mut String) -> io::Result<usize> {
-        let mut bytes = Vec::new();
-        let mut byte = [0u8; 1];
-        loop {
-            let read = self.read(&mut byte)?;
-            if read == 0 {
-                break;
-            }
-            bytes.push(byte[0]);
-            if byte[0] == b'\n' {
-                break;
-            }
-        }
-        let read = bytes.len();
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8"))?;
-        line.push_str(text);
-        Ok(read)
+        read_line_unbuffered(&mut self.0, line)
     }
+}
+
+fn read_line_unbuffered<R: Read>(source: &mut R, line: &mut String) -> io::Result<usize> {
+    let mut bytes = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match source.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {
+                bytes.push(byte[0]);
+                if byte[0] == b'\n' {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    let read = bytes.len();
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8"))?;
+    line.push_str(text);
+    Ok(read)
 }
 
 impl Read for Stdin {
@@ -97,4 +105,42 @@ fn stdin_file() -> io::Result<std::fs::File> {
         io::ErrorKind::Unsupported,
         "standard input is not supported on this platform",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct InterruptOnce<'a> {
+        data: &'a [u8],
+        interrupted: bool,
+    }
+
+    impl Read for InterruptOnce<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(io::Error::from(io::ErrorKind::Interrupted));
+            }
+            let len = self.data.len().min(buffer.len());
+            buffer[..len].copy_from_slice(&self.data[..len]);
+            self.data = &self.data[len..];
+            Ok(len)
+        }
+    }
+
+    #[test]
+    fn interrupted_reads_are_retried() {
+        let mut source = InterruptOnce {
+            data: b"line\nrest",
+            interrupted: false,
+        };
+        let mut line = String::new();
+        assert_eq!(read_line_unbuffered(&mut source, &mut line).unwrap(), 5);
+        assert_eq!(line, "line\n");
+
+        let mut rest = String::new();
+        assert_eq!(read_line_unbuffered(&mut source, &mut rest).unwrap(), 4);
+        assert_eq!(rest, "rest");
+    }
 }

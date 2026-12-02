@@ -93,7 +93,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
                     }
                     final_line.push_str(&next_line);
                 }
-                Err(_) => break,
+                Err(e) => return Err(format!("read error: {}", e)),
             }
         }
     }

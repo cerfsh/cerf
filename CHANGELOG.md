@@ -39,6 +39,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   A redirect that stays open also keeps its unread lines.
 - `fs.less` and `fs.more` read the pager prompt without buffering records that
   belong to later commands.
+- `io.read` retries interrupted reads, and a failed line continuation fails the
+  command instead of committing the partial value with success.
 - String predicates exit 2 when standard input cannot be read, so status 1
   only means that no input matched.
 - `str.unescape` requires ASCII hexadecimal digits in JSON and URL escapes, and
