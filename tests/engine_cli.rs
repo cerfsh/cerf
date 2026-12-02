@@ -1954,16 +1954,23 @@ fn string_write_failure_leaves_unread_pipe_records_for_later_commands() {
     use std::io::Write;
     use std::process::Stdio;
 
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let result_path = directory.path().join("result.txt");
+    let script = format!(
+        "str.join ,; io.read x; io.echo \"x=[$x]\" > '{}'",
+        result_path.display()
+    );
     let mut child = cerf()
-        .args([
-            "-c",
-            "str.join , > /dev/full; io.read x; io.echo \"x=[$x]\"",
-        ])
+        .args(["-c", &script])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn cerf");
+    // Closing the read end makes the command's own stdout writes fail without
+    // depending on a platform-specific full device. Later output goes to a
+    // file so it can still be checked.
+    drop(child.stdout.take());
     // A record large enough to make the buffered writer report the failed
     // write before the rest of the input has been visited.
     let first = "x".repeat(20_000);
@@ -1974,11 +1981,14 @@ fn string_write_failure_leaves_unread_pipe_records_for_later_commands() {
         .write_all(format!("{first}\nsecond\nthird\n").as_bytes())
         .expect("write stdin");
     let output = child.wait_with_output().expect("wait cerf");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[second]\n");
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("write error"),
         "stderr: {:?}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&result_path).expect("read result"),
+        "x=[second]\n"
     );
 }
 
