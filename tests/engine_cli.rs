@@ -1514,3 +1514,51 @@ fn huge_timeouts_are_rejected_without_panicking() {
         );
     }
 }
+
+#[test]
+fn string_search_and_match_filter_stdin() {
+    let matched = cerf()
+        .args(["-c", "io.printf 'alpha\\nbeta\\ngamma\\n' | str.search et"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(matched.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&matched.stdout), "beta\n");
+
+    let missing = cerf()
+        .args(["-c", "io.printf 'alpha\\nbeta\\n' | str.search zzz"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+
+    let regex = cerf()
+        .args(["-c", "io.printf 'alpha\\nbeta\\ngamma\\n' | str.match '^g'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(regex.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&regex.stdout), "gamma\n");
+}
+
+#[test]
+fn string_search_matches_literally() {
+    let output = cerf()
+        .args(["-c", "str.search '.*' 'a.*b' 'axb'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a.*b\n");
+}
+
+#[test]
+fn string_match_rejects_an_invalid_regex() {
+    let output = cerf()
+        .args(["-c", "str.match '(' x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("invalid pattern"),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
