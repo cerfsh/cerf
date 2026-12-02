@@ -31,6 +31,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   stream and the joined output in memory.
 - `str.*` visitors on a pipe stop without reading ahead when a write fails, so
   later commands can still read the records the visitor did not visit.
+- `str.*` rejects a standard-input record larger than 8 MiB instead of growing
+  memory without bound for an oversized or unterminated record.
 - `str.*` and `io.read` read standard input through their own descriptor
   without read-ahead, so a temporary redirect's bytes are not handed to a later
   command and a predicate on a pipe leaves unread records for later commands.

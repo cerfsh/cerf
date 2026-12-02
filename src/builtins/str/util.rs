@@ -1,7 +1,7 @@
 use crate::builtins::stdin::Stdin;
 use crate::engine::ExecutionResult;
 use regex::{Regex, RegexBuilder};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
 /// An error raised by a `str.*` command, carrying the status it should exit
 /// with so usage failures can be told apart from "no match".
@@ -28,6 +28,11 @@ impl StrError {
 }
 
 pub type Outcome = Result<i32, StrError>;
+
+/// A record is buffered before it reaches the visitor, so cap how large one
+/// record can grow. An unterminated or oversized record must not let a
+/// producer drive memory use without bound.
+const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
 
 pub fn report(command: &str, outcome: Outcome) -> (ExecutionResult, i32) {
     match outcome {
@@ -119,10 +124,18 @@ where
     loop {
         buffer.clear();
         let read = reader
+            .by_ref()
+            .take((MAX_RECORD_BYTES + 1) as u64)
             .read_until(b'\n', &mut buffer)
             .map_err(|error| StrError::runtime(format!("read error: {}", error)))?;
         if read == 0 {
             break;
+        }
+        if buffer.len() > MAX_RECORD_BYTES && buffer.last() != Some(&b'\n') {
+            return Err(StrError::runtime(format!(
+                "input record exceeds {} bytes",
+                MAX_RECORD_BYTES
+            )));
         }
         // Only a carriage return that precedes the newline belongs to a CRLF
         // delimiter; a carriage return at end of input is data.
@@ -246,6 +259,18 @@ mod tests {
         })
         .unwrap();
         assert_eq!(lines, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn an_oversized_record_is_rejected() {
+        let input = vec![b'x'; MAX_RECORD_BYTES + 1];
+        let mut reader = io::Cursor::new(input);
+        let error = visit_lines(&mut reader, |_| Ok(true)).unwrap_err();
+        assert!(
+            error.message.contains("record exceeds"),
+            "unexpected error: {}",
+            error.message
+        );
     }
 
     #[test]
