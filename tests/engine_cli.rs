@@ -1663,3 +1663,49 @@ fn string_slice_uses_character_indexes() {
         .expect("run cerf");
     assert_eq!(String::from_utf8_lossy(&empty.stdout), "\n");
 }
+
+#[test]
+fn string_trim_strips_whitespace_and_characters() {
+    let output = cerf()
+        .args(["-c", "io.printf '  hello  \\n' | str.trim"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "hello\n");
+
+    let left = cerf()
+        .args(["-c", "str.trim --left --chars x 'xxhixx'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&left.stdout), "hixx\n");
+}
+
+#[test]
+fn string_case_converts_between_styles() {
+    for (style, input, expected) in [
+        ("snake", "HelloWorld", "hello_world\n"),
+        ("kebab", "HTTPServer", "http-server\n"),
+        ("camel", "hello-world", "helloWorld\n"),
+        ("pascal", "hello_world", "HelloWorld\n"),
+        ("upper", "mixed", "MIXED\n"),
+        ("title", "hELLO wORLD", "Hello World\n"),
+    ] {
+        let output = cerf()
+            .args(["-c", &format!("str.case {style} '{input}'")])
+            .output()
+            .expect("run cerf");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "style {style}"
+        );
+    }
+}
+
+#[test]
+fn string_case_rejects_unknown_styles() {
+    let output = cerf()
+        .args(["-c", "str.case shout x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+}
