@@ -1,4 +1,5 @@
 use crate::builtins::registry::CommandInfo;
+use crate::builtins::stdin::Stdin;
 use crate::engine::path::expand_home;
 use crate::engine::state::{ExecutionResult, ShellState};
 use std::fs;
@@ -63,7 +64,11 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
             }
         }
         let mut input = String::new();
-        if io::stdin().read_line(&mut input).is_err() {
+        let mut stdin = match Stdin::open() {
+            Ok(stdin) => stdin,
+            Err(_) => break,
+        };
+        if stdin.read_line(&mut input).is_err() {
             break;
         }
         if input.trim().to_lowercase() == "q" {

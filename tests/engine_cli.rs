@@ -538,6 +538,40 @@ fn cat_reads_stdin_without_operands_and_for_dash() {
 }
 
 #[test]
+fn less_prompt_does_not_consume_following_input() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("input.txt");
+    let output_path = directory.path().join("less.out");
+    let contents: String = (0..24).map(|line| format!("line{line}\n")).collect();
+    std::fs::write(&path, contents).expect("write input");
+
+    let mut child = cerf()
+        .args([
+            "-c",
+            &format!(
+                "fs.less '{}' > '{}'; io.read x; io.echo \"x=[$x]\"",
+                path.display(),
+                output_path.display()
+            ),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"q\nsecond\n")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[second]\n");
+}
+
+#[test]
 fn glob_does_not_match_dotfiles_unless_asked() {
     let directory = tempfile::tempdir().expect("temporary directory");
     std::fs::write(directory.path().join("a.txt"), "").expect("write a.txt");
