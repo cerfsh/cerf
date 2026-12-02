@@ -123,13 +123,13 @@ fn shell_unescape(value: &str) -> Result<String, StrError> {
             }
             Quote::Double => match character {
                 '"' => quote = Quote::None,
-                '\\' => push_backslash_escape(&mut result, characters.next())?,
+                '\\' => push_double_quoted_escape(&mut result, characters.next())?,
                 other => result.push(other),
             },
             Quote::None => match character {
                 '\'' => quote = Quote::Single,
                 '"' => quote = Quote::Double,
-                '\\' => push_backslash_escape(&mut result, characters.next())?,
+                '\\' => push_literal_escape(&mut result, characters.next())?,
                 other => result.push(other),
             },
         }
@@ -141,16 +141,28 @@ fn shell_unescape(value: &str) -> Result<String, StrError> {
     Ok(result)
 }
 
-fn push_backslash_escape(result: &mut String, escaped: Option<char>) -> Result<(), StrError> {
+fn push_double_quoted_escape(result: &mut String, escaped: Option<char>) -> Result<(), StrError> {
     let Some(escaped) = escaped else {
         return Err(StrError::usage("trailing backslash"));
     };
-    result.push(match escaped {
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        other => other,
-    });
+    match escaped {
+        // Inside double quotes a backslash only escapes these characters.
+        '"' | '\\' | '$' | '`' => result.push(escaped),
+        '\n' => {}
+        // Before anything else, including ordinary letters, it is literal.
+        other => {
+            result.push('\\');
+            result.push(other);
+        }
+    }
+    Ok(())
+}
+
+fn push_literal_escape(result: &mut String, escaped: Option<char>) -> Result<(), StrError> {
+    let Some(escaped) = escaped else {
+        return Err(StrError::usage("trailing backslash"));
+    };
+    result.push(escaped);
     Ok(())
 }
 
@@ -330,6 +342,16 @@ mod tests {
     #[test]
     fn shell_unescaping_rejects_unterminated_quotes() {
         assert_eq!(shell_unescape("'oops").unwrap_err().code, 2);
+    }
+
+    #[test]
+    fn shell_unescaping_distinguishes_quoting() {
+        assert_eq!(shell_unescape(r"a\nb").unwrap(), "anb");
+        assert_eq!(shell_unescape(r#""a\nb""#).unwrap(), r"a\nb");
+        assert_eq!(shell_unescape(r#""a\"b""#).unwrap(), r#"a"b"#);
+        assert_eq!(shell_unescape(r#""a\\b""#).unwrap(), r"a\b");
+        assert_eq!(shell_unescape(r#""a\$b""#).unwrap(), "a$b");
+        assert_eq!(shell_unescape(r"'a\nb'").unwrap(), r"a\nb");
     }
 
     #[test]
