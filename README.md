@@ -104,6 +104,26 @@ net.dns 192.0.2.1 --server 1.1.1.1
 
 `net.http`, `net.listen`, and `net.tunnel` do not provide authentication or TLS. Keep their default loopback binding unless the exposed data and network are trusted. TCP listeners handle one client at a time to keep raw output unambiguous. TCP data is copied as raw bytes; UDP standard input and output use newline-delimited datagrams, and `net.socket --idle-timeout` applies only to UDP. A TCP socket shuts down its write half when stdin reaches EOF and continues reading the response until the peer closes.
 
+## String Commands
+
+The `str.*` builtins transform strings taken from their operands or from standard input. With no operands they read stdin line by line, so they compose in pipelines:
+
+```cerf
+# Filter, split, and rejoin
+cat users.txt | str.search -i admin | str.split , | str.join ' '
+
+# Regex replacement with capture groups
+str.replace -r '(\w+)@(\w+)' '$2:$1' user@example.com
+
+# Character counts and predicates
+str.len 'héllo'            # 5
+str.starts pre prelude     # exits 0
+str.contains pinned notes  # exits 1
+str.escape url 'a b'       # a%20b
+```
+
+Matching is literal by default; pass `-r` / `--regex` where supported to use a pattern. `str.starts`, `str.ends`, and `str.contains` print nothing and report the result through their exit status. Usage and pattern errors exit with status 2, so a predicate's status 1 always means "no match". `str.slice` and `str.len` count UTF-8 characters, not bytes.
+
 ## Scripting Best Practices
 
 When writing scripts for Cerf, it is recommended to use the **namespaced command syntax** (e.g., `dir.cd` instead of `cd`).

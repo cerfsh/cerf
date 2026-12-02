@@ -14,6 +14,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- `str.*` builtins for string work: `str.search`, `str.match`, `str.replace`,
+  `str.slice`, `str.split`, `str.join`, `str.trim`, `str.case`, `str.escape`,
+  `str.unescape`, `str.len`, `str.starts`, `str.ends`, `str.contains`, and
+  `str.count` (#8). Commands take operands or read standard input line by
+  line; literal matching is the default and `-r`/`--regex` selects patterns.
+
 ## [0.3.3] - 2026-11-28
 
 The low-priority correctness sweep: argument, path, and file handling now
