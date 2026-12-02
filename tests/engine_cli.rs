@@ -1850,6 +1850,42 @@ fn string_predicates_stop_at_an_early_match() {
 }
 
 #[test]
+fn string_stdin_does_not_leak_a_redirect_into_later_reads() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("input.txt");
+    std::fs::write(&path, "needle\nsecond\nthird\n").expect("write input");
+
+    // The predicate stops at the first line; its remaining read-ahead must not
+    // be handed to a later command after stdin is restored.
+    let output = cerf()
+        .args([
+            "-c",
+            &format!(
+                "str.contains needle < {}; io.read x; io.echo \"x=[$x]\"",
+                path.display()
+            ),
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[]\n");
+
+    // A redirect that covers both commands keeps its unread lines.
+    let output = cerf()
+        .args([
+            "-c",
+            &format!(
+                "if true {{ str.contains needle; io.read x; io.echo \"x=[$x]\" }} < {}",
+                path.display()
+            ),
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[second]\n");
+}
+
+#[test]
 fn string_stdin_keeps_a_trailing_carriage_return() {
     use std::io::Write;
     use std::process::Stdio;

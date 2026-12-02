@@ -27,6 +27,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `str.*` reads standard input one line at a time instead of buffering it all,
   stops predicates at an early match, and keeps a trailing carriage return that
   is not part of a CRLF delimiter.
+- `str.*` reads standard input through its own descriptor instead of Rust's
+  shared buffer, so read-ahead from a temporary redirect is not handed to a
+  later command; a redirect that stays open gets its unread lines back.
 - `str.unescape` requires ASCII hexadecimal digits in JSON and URL escapes, and
   applies shell quoting rules to backslash escapes, including an unquoted
   backslash-newline line continuation.

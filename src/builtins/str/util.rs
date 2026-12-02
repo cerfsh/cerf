@@ -1,6 +1,6 @@
 use crate::engine::ExecutionResult;
 use regex::{Regex, RegexBuilder};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Read, Seek, Write};
 
 /// An error raised by a `str.*` command, carrying the status it should exit
 /// with so usage failures can be told apart from "no match".
@@ -69,6 +69,62 @@ impl Default for LineSink {
     }
 }
 
+/// Standard input read through its own descriptor.
+///
+/// `io::stdin()` keeps one process-wide buffer that outlives descriptor
+/// redirection: a command that reads ahead from a temporary redirect would
+/// leave those bytes for the next command to consume from a different source.
+/// Reading a copy of the descriptor keeps any read-ahead with this command.
+struct DirectStdin(std::fs::File);
+
+impl DirectStdin {
+    fn open() -> Result<Self, StrError> {
+        stdin_file()
+            .map(Self)
+            .map_err(|error| StrError::runtime(format!("read error: {}", error)))
+    }
+
+    /// Give read-ahead back to a seekable source so a redirect that stays
+    /// open for several commands (`{ …; … } < file`) is not shortened.
+    fn rewind(&mut self, offset: u64) {
+        // Pipes and terminals cannot seek; the read already consumed those
+        // bytes, as it did before.
+        let _ = self.0.seek(io::SeekFrom::Current(-(offset as i64)));
+    }
+}
+
+impl Read for DirectStdin {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+#[cfg(unix)]
+fn stdin_file() -> io::Result<std::fs::File> {
+    use std::os::fd::FromRawFd;
+
+    let stdin = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(0) });
+    stdin.try_clone()
+}
+
+#[cfg(windows)]
+fn stdin_file() -> io::Result<std::fs::File> {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+
+    let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    let stdin = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(handle) });
+    stdin.try_clone()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn stdin_file() -> io::Result<std::fs::File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "standard input is not supported on this platform",
+    ))
+}
+
 /// Visit each input in turn: the operands, or standard input one line at a
 /// time when there are none. Returning `false` from `visit` stops early.
 pub fn for_each_input<F>(operands: &[String], mut visit: F) -> Result<(), StrError>
@@ -84,9 +140,13 @@ where
         return Ok(());
     }
 
-    let stdin = io::stdin();
-    let mut reader = stdin.lock();
-    visit_lines(&mut reader, visit)
+    let mut reader = io::BufReader::new(DirectStdin::open()?);
+    let outcome = visit_lines(&mut reader, visit);
+    let unread = reader.buffer().len() as u64;
+    if unread > 0 {
+        reader.get_mut().rewind(unread);
+    }
+    outcome
 }
 
 fn visit_lines<R, F>(reader: &mut R, mut visit: F) -> Result<(), StrError>
