@@ -26,8 +26,13 @@ fn split(args: &[String]) -> util::Outcome {
     let Some(separator) = rest.first() else {
         return Err(StrError::usage("missing SEP"));
     };
-    if options.regex && separator.is_empty() {
-        return Err(StrError::usage("empty SEP cannot be a regular expression"));
+    if separator.is_empty() {
+        if options.regex {
+            return Err(StrError::usage("empty SEP cannot be a regular expression"));
+        }
+        if options.limit.is_some() {
+            return Err(StrError::usage("empty SEP cannot be combined with --limit"));
+        }
     }
     if options.limit == Some(0) {
         return Err(StrError::usage("--limit must be greater than zero"));
@@ -154,6 +159,12 @@ mod tests {
     #[test]
     fn zero_limit_is_a_usage_error() {
         let error = split(&args(&["-n", "0", ","])).unwrap_err();
+        assert_eq!(error.code, 2);
+    }
+
+    #[test]
+    fn empty_separator_cannot_be_limited() {
+        let error = split(&args(&["-n", "2", ""])).unwrap_err();
         assert_eq!(error.code, 2);
     }
 }
