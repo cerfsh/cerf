@@ -56,13 +56,23 @@ fn split_lines(text: &str) -> Vec<String> {
     if text.is_empty() {
         return Vec::new();
     }
-    let mut lines: Vec<String> = text
-        .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
-        .collect();
-    // A terminating newline ends the last line; it does not start a new one.
-    if text.ends_with('\n') {
-        lines.pop();
+    let mut lines = Vec::new();
+    let mut segments = text.split('\n').peekable();
+    while let Some(segment) = segments.next() {
+        // A terminating newline ends the last line; it does not start a new
+        // one.
+        let terminated = segments.peek().is_some();
+        if !terminated && segment.is_empty() {
+            break;
+        }
+        // A carriage return is only part of the delimiter when it precedes a
+        // newline; at the end of input it is data.
+        let line = if terminated {
+            segment.strip_suffix('\r').unwrap_or(segment)
+        } else {
+            segment
+        };
+        lines.push(line.to_string());
     }
     lines
 }
@@ -120,6 +130,12 @@ mod tests {
     #[test]
     fn carriage_returns_are_stripped_with_the_newline() {
         assert_eq!(split_lines("a\r\nb\r\n"), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn a_carriage_return_at_the_end_of_input_is_data() {
+        assert_eq!(split_lines("a\r"), vec!["a\r"]);
+        assert_eq!(split_lines("a\r\nb\r"), vec!["a", "b\r"]);
     }
 
     #[test]
