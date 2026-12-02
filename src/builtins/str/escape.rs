@@ -162,7 +162,11 @@ fn push_literal_escape(result: &mut String, escaped: Option<char>) -> Result<(),
     let Some(escaped) = escaped else {
         return Err(StrError::usage("trailing backslash"));
     };
-    result.push(escaped);
+    // Outside quotes a backslash before a newline is a line continuation and
+    // both characters are removed.
+    if escaped != '\n' {
+        result.push(escaped);
+    }
     Ok(())
 }
 
@@ -352,6 +356,13 @@ mod tests {
         assert_eq!(shell_unescape(r#""a\\b""#).unwrap(), r"a\b");
         assert_eq!(shell_unescape(r#""a\$b""#).unwrap(), "a$b");
         assert_eq!(shell_unescape(r"'a\nb'").unwrap(), r"a\nb");
+    }
+
+    #[test]
+    fn shell_unescaping_joins_unquoted_continued_lines() {
+        assert_eq!(shell_unescape("a\\\nb").unwrap(), "ab");
+        assert_eq!(shell_unescape("'a\\\nb'").unwrap(), "a\\\nb");
+        assert_eq!(shell_unescape("\"a\\\nb\"").unwrap(), "ab");
     }
 
     #[test]

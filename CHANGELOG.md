@@ -28,7 +28,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   stops predicates at an early match, and keeps a trailing carriage return that
   is not part of a CRLF delimiter.
 - `str.unescape` requires ASCII hexadecimal digits in JSON and URL escapes, and
-  applies shell quoting rules to backslash escapes.
+  applies shell quoting rules to backslash escapes, including an unquoted
+  backslash-newline line continuation.
 
 ## [0.3.3] - 2026-11-28
 
