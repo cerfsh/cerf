@@ -54,8 +54,9 @@ fn filter_inputs(operands: &[String], matcher: &Regex) -> util::Outcome {
     Ok(if matched.is_empty() { 1 } else { 0 })
 }
 
-fn parse_options(args: &[String]) -> Result<(bool, &[String]), StrError> {
+fn parse_options(args: &[String]) -> Result<(bool, Vec<String>), StrError> {
     let mut ignore_case = false;
+    let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
 
@@ -68,12 +69,12 @@ fn parse_options(args: &[String]) -> Result<(bool, &[String]), StrError> {
         } else if parse_options && argument.starts_with('-') && argument != "-" {
             return Err(StrError::usage(format!("unknown option: {}", argument)));
         } else {
-            break;
+            positionals.push(argument.to_string());
         }
         index += 1;
     }
 
-    Ok((ignore_case, &args[index..]))
+    Ok((ignore_case, positionals))
 }
 
 #[cfg(test)]

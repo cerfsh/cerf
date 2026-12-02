@@ -20,7 +20,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
 fn slice(args: &[String]) -> util::Outcome {
     let (options, start, operands) = parse_args(args)?;
-    let inputs = util::read_inputs(operands)?;
+    let inputs = util::read_inputs(&operands)?;
     let outputs = inputs
         .iter()
         .map(|input| substring(input, start, options.length));
@@ -43,9 +43,10 @@ fn substring(input: &str, start: isize, length: Option<usize>) -> String {
     characters[begin..end].iter().collect()
 }
 
-fn parse_args(args: &[String]) -> Result<(Options, isize, &[String]), StrError> {
+fn parse_args(args: &[String]) -> Result<(Options, isize, Vec<String>), StrError> {
     let mut options = Options::default();
     let mut start = None;
+    let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
 
@@ -69,14 +70,14 @@ fn parse_args(args: &[String]) -> Result<(Options, isize, &[String]), StrError> 
             && !util::is_signed_integer(argument)
         {
             return Err(StrError::usage(format!("unknown option: {}", argument)));
-        } else {
+        } else if start.is_none() {
             start = Some(
                 argument
                     .parse()
                     .map_err(|_| StrError::usage(format!("invalid start: {}", argument)))?,
             );
-            index += 1;
-            break;
+        } else {
+            positionals.push(argument.to_string());
         }
         index += 1;
     }
@@ -84,7 +85,7 @@ fn parse_args(args: &[String]) -> Result<(Options, isize, &[String]), StrError> 
     let Some(start) = start else {
         return Err(StrError::usage("missing START"));
     };
-    Ok((options, start, &args[index..]))
+    Ok((options, start, positionals))
 }
 
 #[cfg(test)]
@@ -122,7 +123,7 @@ mod tests {
         let (options, start, operands) = parse_args(&arguments).unwrap();
         assert_eq!(options.length, Some(2));
         assert_eq!(start, -1);
-        assert_eq!(operands, &["abc"]);
+        assert_eq!(operands, vec!["abc".to_string()]);
     }
 
     #[test]

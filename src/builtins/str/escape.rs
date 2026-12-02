@@ -46,7 +46,7 @@ pub fn run_unescape(args: &[String], _state: &mut ShellState) -> (ExecutionResul
 
 fn run(args: &[String], unescape: bool) -> util::Outcome {
     let (format, rest) = parse_args(args)?;
-    let inputs = util::read_inputs(rest)?;
+    let inputs = util::read_inputs(&rest)?;
     let mut outputs = Vec::with_capacity(inputs.len());
     for input in &inputs {
         outputs.push(if unescape {
@@ -59,7 +59,8 @@ fn run(args: &[String], unescape: bool) -> util::Outcome {
     Ok(0)
 }
 
-fn parse_args(args: &[String]) -> Result<(Format, &[String]), StrError> {
+fn parse_args(args: &[String]) -> Result<(Format, Vec<String>), StrError> {
+    let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
     while index < args.len() {
@@ -69,15 +70,15 @@ fn parse_args(args: &[String]) -> Result<(Format, &[String]), StrError> {
         } else if parse_options && argument.starts_with('-') && argument != "-" {
             return Err(StrError::usage(format!("unknown option: {}", argument)));
         } else {
-            break;
+            positionals.push(argument.to_string());
         }
         index += 1;
     }
 
-    let Some(format) = args.get(index) else {
+    let Some(format) = positionals.first() else {
         return Err(StrError::usage("missing FORMAT"));
     };
-    Ok((Format::parse(format)?, &args[index + 1..]))
+    Ok((Format::parse(format)?, positionals[1..].to_vec()))
 }
 
 fn escape_value(format: Format, value: &str) -> String {

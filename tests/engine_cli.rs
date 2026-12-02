@@ -1815,3 +1815,23 @@ fn string_predicates_report_match_status() {
         .expect("run cerf");
     assert_eq!(stdin.status.code(), Some(0));
 }
+
+#[test]
+fn string_options_may_follow_operands() {
+    for (script, expected) in [
+        ("str.search HELLO -i hello", "hello\n"),
+        ("str.split , -n 2 a,b,c", "a\nb,c\n"),
+        ("str.slice 1 -n 2 abcdef", "bc\n"),
+        ("str.trim '  x  ' --right", "  x\n"),
+        ("str.replace an X banana --first", "bXana\n"),
+        ("str.count a -i banana", "3\n"),
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{script}"
+        );
+        assert_eq!(output.status.code(), Some(0), "{script}");
+    }
+}

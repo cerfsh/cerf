@@ -14,6 +14,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 }
 
 fn join(args: &[String]) -> util::Outcome {
+    let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
     while index < args.len() {
@@ -23,15 +24,15 @@ fn join(args: &[String]) -> util::Outcome {
         } else if parse_options && argument.starts_with('-') && argument != "-" {
             return Err(StrError::usage(format!("unknown option: {}", argument)));
         } else {
-            break;
+            positionals.push(argument.to_string());
         }
         index += 1;
     }
 
-    let Some(separator) = args.get(index) else {
+    let Some(separator) = positionals.first() else {
         return Err(StrError::usage("missing SEP"));
     };
-    let inputs = util::read_inputs(&args[index + 1..])?;
+    let inputs = util::read_inputs(&positionals[1..])?;
     let joined = join_inputs(&inputs, separator);
     util::write_lines([joined])?;
     Ok(0)

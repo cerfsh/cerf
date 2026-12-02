@@ -45,8 +45,9 @@ fn counts(inputs: &[String], matcher: &Regex) -> Vec<usize> {
         .collect()
 }
 
-fn parse_options(args: &[String]) -> Result<(Options, &[String]), StrError> {
+fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), StrError> {
     let mut options = Options::default();
+    let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
 
@@ -61,12 +62,12 @@ fn parse_options(args: &[String]) -> Result<(Options, &[String]), StrError> {
         } else if parse_options && argument.starts_with('-') && argument != "-" {
             return Err(StrError::usage(format!("unknown option: {}", argument)));
         } else {
-            break;
+            positionals.push(argument.to_string());
         }
         index += 1;
     }
 
-    Ok((options, &args[index..]))
+    Ok((options, positionals))
 }
 
 #[cfg(test)]

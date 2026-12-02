@@ -22,7 +22,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
 fn trim(args: &[String]) -> util::Outcome {
     let (options, operands) = parse_options(args)?;
-    let inputs = util::read_inputs(operands)?;
+    let inputs = util::read_inputs(&operands)?;
     let outputs = inputs.iter().map(|input| trim_input(input, &options));
     util::write_lines(outputs)?;
     Ok(0)
@@ -49,8 +49,9 @@ fn trim_input(input: &str, options: &Options) -> String {
     result.to_string()
 }
 
-fn parse_options(args: &[String]) -> Result<(Options, &[String]), StrError> {
+fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), StrError> {
     let mut options = Options::default();
+    let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
 
@@ -71,7 +72,7 @@ fn parse_options(args: &[String]) -> Result<(Options, &[String]), StrError> {
         } else if parse_options && argument.starts_with('-') && argument != "-" {
             return Err(StrError::usage(format!("unknown option: {}", argument)));
         } else {
-            break;
+            positionals.push(argument.to_string());
         }
         index += 1;
     }
@@ -80,7 +81,7 @@ fn parse_options(args: &[String]) -> Result<(Options, &[String]), StrError> {
         options.left = true;
         options.right = true;
     }
-    Ok((options, &args[index..]))
+    Ok((options, positionals))
 }
 
 #[cfg(test)]

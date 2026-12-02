@@ -64,7 +64,7 @@ pub fn run_contains(args: &[String], _state: &mut ShellState) -> (ExecutionResul
 
 fn length(args: &[String]) -> util::Outcome {
     let operands = operands(args)?;
-    let inputs = util::read_inputs(operands)?;
+    let inputs = util::read_inputs(&operands)?;
     let lengths = inputs.iter().map(|input| input.chars().count().to_string());
     util::write_lines(lengths)?;
     Ok(0)
@@ -90,7 +90,8 @@ fn predicate(kind: Kind, missing: &str, args: &[String]) -> util::Outcome {
     })
 }
 
-fn operands(args: &[String]) -> Result<&[String], StrError> {
+fn operands(args: &[String]) -> Result<Vec<String>, StrError> {
+    let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
     while index < args.len() {
@@ -100,15 +101,16 @@ fn operands(args: &[String]) -> Result<&[String], StrError> {
         } else if parse_options && argument.starts_with('-') && argument != "-" {
             return Err(StrError::usage(format!("unknown option: {}", argument)));
         } else {
-            break;
+            positionals.push(argument.to_string());
         }
         index += 1;
     }
-    Ok(&args[index..])
+    Ok(positionals)
 }
 
-fn parse_predicate_options(args: &[String]) -> Result<(bool, &[String]), StrError> {
+fn parse_predicate_options(args: &[String]) -> Result<(bool, Vec<String>), StrError> {
     let mut ignore_case = false;
+    let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
 
@@ -121,12 +123,12 @@ fn parse_predicate_options(args: &[String]) -> Result<(bool, &[String]), StrErro
         } else if parse_options && argument.starts_with('-') && argument != "-" {
             return Err(StrError::usage(format!("unknown option: {}", argument)));
         } else {
-            break;
+            positionals.push(argument.to_string());
         }
         index += 1;
     }
 
-    Ok((ignore_case, &args[index..]))
+    Ok((ignore_case, positionals))
 }
 
 #[cfg(test)]
