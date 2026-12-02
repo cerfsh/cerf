@@ -1,5 +1,6 @@
 pub mod case;
 pub mod count;
+pub mod escape;
 pub mod join;
 pub mod replace;
 pub mod search;

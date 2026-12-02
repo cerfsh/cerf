@@ -81,6 +81,8 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::str::join::COMMAND_INFO,
     builtins::str::trim::COMMAND_INFO,
     builtins::str::case::COMMAND_INFO,
+    builtins::str::escape::COMMAND_INFO_ESCAPE,
+    builtins::str::escape::COMMAND_INFO_UNESCAPE,
 ];
 
 pub fn find_command(name: &str) -> Option<&'static CommandInfo> {

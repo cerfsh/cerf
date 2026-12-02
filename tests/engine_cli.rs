@@ -1709,3 +1709,39 @@ fn string_case_rejects_unknown_styles() {
         .expect("run cerf");
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn string_escape_round_trips_through_pipelines() {
+    let shell = cerf()
+        .args(["-c", "str.escape shell \"it's\" | str.unescape shell"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(shell.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&shell.stdout), "it's\n");
+
+    let url = cerf()
+        .args(["-c", "str.escape url 'a b/c'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&url.stdout), "a%20b%2Fc\n");
+
+    let json = cerf()
+        .args(["-c", "str.escape json 'a\"b'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&json.stdout), "a\\\"b\n");
+}
+
+#[test]
+fn string_unescape_rejects_invalid_escapes() {
+    let output = cerf()
+        .args(["-c", "str.unescape url '%ZZ'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("invalid percent escape"),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
