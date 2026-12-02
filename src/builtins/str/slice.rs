@@ -20,11 +20,9 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
 fn slice(args: &[String]) -> util::Outcome {
     let (options, start, operands) = parse_args(args)?;
-    let inputs = util::read_inputs(&operands)?;
-    let outputs = inputs
-        .iter()
-        .map(|input| substring(input, start, options.length));
-    util::write_lines(outputs)?;
+    util::map_inputs(&operands, |input| {
+        Ok(substring(input, start, options.length))
+    })?;
     Ok(0)
 }
 

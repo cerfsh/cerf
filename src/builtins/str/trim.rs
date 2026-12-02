@@ -22,9 +22,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
 fn trim(args: &[String]) -> util::Outcome {
     let (options, operands) = parse_options(args)?;
-    let inputs = util::read_inputs(&operands)?;
-    let outputs = inputs.iter().map(|input| trim_input(input, &options));
-    util::write_lines(outputs)?;
+    util::map_inputs(&operands, |input| Ok(trim_input(input, &options)))?;
     Ok(0)
 }
 

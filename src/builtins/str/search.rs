@@ -44,14 +44,17 @@ fn match_regex(args: &[String]) -> util::Outcome {
 }
 
 fn filter_inputs(operands: &[String], matcher: &Regex) -> util::Outcome {
-    let inputs = util::read_inputs(operands)?;
-    let matched: Vec<&str> = inputs
-        .iter()
-        .filter(|input| matcher.is_match(input))
-        .map(String::as_str)
-        .collect();
-    util::write_lines(&matched)?;
-    Ok(if matched.is_empty() { 1 } else { 0 })
+    let mut sink = util::LineSink::new();
+    let mut matched = false;
+    util::for_each_input(operands, |input| {
+        if matcher.is_match(input) {
+            matched = true;
+            sink.line(input)?;
+        }
+        Ok(true)
+    })?;
+    sink.finish()?;
+    Ok(if matched { 0 } else { 1 })
 }
 
 fn parse_options(args: &[String]) -> Result<(bool, Vec<String>), StrError> {

@@ -59,9 +59,7 @@ fn convert_args(args: &[String]) -> util::Outcome {
         return Err(StrError::usage("missing STYLE"));
     };
     let style = Style::parse(style)?;
-    let inputs = util::read_inputs(&positionals[1..])?;
-    let outputs = inputs.iter().map(|input| convert(input, style));
-    util::write_lines(outputs)?;
+    util::map_inputs(&positionals[1..], |input| Ok(convert(input, style)))?;
     Ok(0)
 }
 

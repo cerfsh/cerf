@@ -1,7 +1,6 @@
 use crate::builtins::registry::CommandInfo;
 use crate::builtins::str::util::{self, StrError};
 use crate::engine::state::{ExecutionResult, ShellState};
-use regex::Regex;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "str.count",
@@ -32,17 +31,10 @@ fn count(args: &[String]) -> util::Outcome {
     };
     let matcher = util::compile(&expression, options.ignore_case)?;
 
-    let inputs = util::read_inputs(&rest[1..])?;
-    let counts = counts(&inputs, &matcher);
-    util::write_lines(counts.iter().map(usize::to_string))?;
+    util::map_inputs(&rest[1..], |input| {
+        Ok(matcher.find_iter(input).count().to_string())
+    })?;
     Ok(0)
-}
-
-fn counts(inputs: &[String], matcher: &Regex) -> Vec<usize> {
-    inputs
-        .iter()
-        .map(|input| matcher.find_iter(input).count())
-        .collect()
 }
 
 fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), StrError> {
@@ -73,9 +65,14 @@ fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), StrError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regex::Regex;
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn count_matches(matcher: &Regex, input: &str) -> usize {
+        matcher.find_iter(input).count()
     }
 
     #[test]
@@ -83,19 +80,19 @@ mod tests {
         let arguments = args(&["an", "banana"]);
         let (_, rest) = parse_options(&arguments).unwrap();
         let matcher = util::compile(&regex::escape(rest[0].as_str()), false).unwrap();
-        assert_eq!(counts(&rest[1..], &matcher), vec![2]);
+        assert_eq!(count_matches(&matcher, &rest[1]), 2);
     }
 
     #[test]
     fn counts_regular_expression_matches() {
         let matcher = util::compile("[0-9]+", false).unwrap();
-        assert_eq!(counts(&["a1b22c333".to_string()], &matcher), vec![3]);
+        assert_eq!(count_matches(&matcher, "a1b22c333"), 3);
     }
 
     #[test]
     fn counts_ignore_case_on_request() {
         let matcher = util::compile(&regex::escape("A"), true).unwrap();
-        assert_eq!(counts(&["banana".to_string()], &matcher), vec![3]);
+        assert_eq!(count_matches(&matcher, "banana"), 3);
     }
 
     #[test]

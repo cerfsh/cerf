@@ -49,24 +49,25 @@ fn split(args: &[String]) -> util::Outcome {
         Some(util::compile(&expression, options.ignore_case)?)
     };
 
-    let inputs = util::read_inputs(&rest[1..])?;
-    let items = split_inputs(&inputs, matcher.as_ref(), options.limit);
-    util::write_lines(&items)?;
+    let mut sink = util::LineSink::new();
+    util::for_each_input(&rest[1..], |input| {
+        for item in split_input(input, matcher.as_ref(), options.limit) {
+            sink.line(&item)?;
+        }
+        Ok(true)
+    })?;
+    sink.finish()?;
     Ok(0)
 }
 
-fn split_inputs(inputs: &[String], matcher: Option<&Regex>, limit: Option<usize>) -> Vec<String> {
-    let mut items = Vec::new();
-    for input in inputs {
-        match matcher {
-            None => items.extend(input.chars().map(String::from)),
-            Some(matcher) => match limit {
-                Some(limit) => items.extend(matcher.splitn(input, limit).map(str::to_string)),
-                None => items.extend(matcher.split(input).map(str::to_string)),
-            },
-        }
+fn split_input(input: &str, matcher: Option<&Regex>, limit: Option<usize>) -> Vec<String> {
+    match matcher {
+        None => input.chars().map(String::from).collect(),
+        Some(matcher) => match limit {
+            Some(limit) => matcher.splitn(input, limit).map(str::to_string).collect(),
+            None => matcher.split(input).map(str::to_string).collect(),
+        },
     }
-    items
 }
 
 fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), StrError> {
@@ -112,7 +113,7 @@ mod tests {
     fn splits_on_a_literal_separator() {
         let matcher = util::compile(",", false).unwrap();
         assert_eq!(
-            split_inputs(&["a,b,c".to_string()], Some(&matcher), None),
+            split_input("a,b,c", Some(&matcher), None),
             vec!["a", "b", "c"]
         );
     }
@@ -121,7 +122,7 @@ mod tests {
     fn keeps_empty_fields() {
         let matcher = util::compile(",", false).unwrap();
         assert_eq!(
-            split_inputs(&["a,,b,".to_string()], Some(&matcher), None),
+            split_input("a,,b,", Some(&matcher), None),
             vec!["a", "", "b", ""]
         );
     }
@@ -130,7 +131,7 @@ mod tests {
     fn limits_the_number_of_items() {
         let matcher = util::compile(",", false).unwrap();
         assert_eq!(
-            split_inputs(&["a,b,c".to_string()], Some(&matcher), Some(2)),
+            split_input("a,b,c", Some(&matcher), Some(2)),
             vec!["a", "b,c"]
         );
     }
@@ -138,7 +139,7 @@ mod tests {
     #[test]
     fn empty_separator_splits_into_characters() {
         assert_eq!(
-            split_inputs(&["héllo".to_string()], None, None),
+            split_input("héllo", None, None),
             vec!["h", "é", "l", "l", "o"]
         );
     }
@@ -147,7 +148,7 @@ mod tests {
     fn regex_separators_match_patterns() {
         let matcher = util::compile("[0-9]+", false).unwrap();
         assert_eq!(
-            split_inputs(&["a1b22c".to_string()], Some(&matcher), None),
+            split_input("a1b22c", Some(&matcher), None),
             vec!["a", "b", "c"]
         );
     }

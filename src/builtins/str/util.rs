@@ -1,6 +1,6 @@
 use crate::engine::ExecutionResult;
 use regex::{Regex, RegexBuilder};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 
 /// An error raised by a `str.*` command, carrying the status it should exit
 /// with so usage failures can be told apart from "no match".
@@ -38,8 +38,103 @@ pub fn report(command: &str, outcome: Outcome) -> (ExecutionResult, i32) {
     }
 }
 
+/// Writes lines as they are produced so streamed input reaches the terminal
+/// before standard input ends.
+pub struct LineSink {
+    handle: io::StdoutLock<'static>,
+}
+
+impl LineSink {
+    pub fn new() -> Self {
+        Self {
+            handle: io::stdout().lock(),
+        }
+    }
+
+    pub fn line(&mut self, value: &str) -> Result<(), StrError> {
+        writeln!(self.handle, "{}", value)
+            .map_err(|error| StrError::runtime(format!("write error: {}", error)))
+    }
+
+    pub fn finish(mut self) -> Result<(), StrError> {
+        self.handle
+            .flush()
+            .map_err(|error| StrError::runtime(format!("write error: {}", error)))
+    }
+}
+
+impl Default for LineSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Visit each input in turn: the operands, or standard input one line at a
+/// time when there are none. Returning `false` from `visit` stops early.
+pub fn for_each_input<F>(operands: &[String], mut visit: F) -> Result<(), StrError>
+where
+    F: FnMut(&str) -> Result<bool, StrError>,
+{
+    if !operands.is_empty() {
+        for operand in operands {
+            if !visit(operand)? {
+                break;
+            }
+        }
+        return Ok(());
+    }
+
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    visit_lines(&mut reader, visit)
+}
+
+fn visit_lines<R, F>(reader: &mut R, mut visit: F) -> Result<(), StrError>
+where
+    R: BufRead,
+    F: FnMut(&str) -> Result<bool, StrError>,
+{
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        let read = reader
+            .read_until(b'\n', &mut buffer)
+            .map_err(|error| StrError::runtime(format!("read error: {}", error)))?;
+        if read == 0 {
+            break;
+        }
+        // Only a carriage return that precedes the newline belongs to a CRLF
+        // delimiter; a carriage return at end of input is data.
+        if buffer.last() == Some(&b'\n') {
+            buffer.pop();
+            if buffer.last() == Some(&b'\r') {
+                buffer.pop();
+            }
+        }
+        let line = String::from_utf8_lossy(&buffer);
+        if !visit(&line)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Map each input to one output line, writing as the lines are produced.
+pub fn map_inputs<F>(operands: &[String], mut transform: F) -> Result<(), StrError>
+where
+    F: FnMut(&str) -> Result<String, StrError>,
+{
+    let mut sink = LineSink::new();
+    for_each_input(operands, |input| {
+        sink.line(&transform(input)?)?;
+        Ok(true)
+    })?;
+    sink.finish()
+}
+
 /// The strings a command works on: its operands, or standard input split into
-/// lines when it has none.
+/// lines when it has none. Use [`for_each_input`] unless the command needs the
+/// whole input, as `str.join` does.
 pub fn read_inputs(operands: &[String]) -> Result<Vec<String>, StrError> {
     if !operands.is_empty() {
         return Ok(operands.to_vec());
@@ -136,6 +231,30 @@ mod tests {
     fn a_carriage_return_at_the_end_of_input_is_data() {
         assert_eq!(split_lines("a\r"), vec!["a\r"]);
         assert_eq!(split_lines("a\r\nb\r"), vec!["a", "b\r"]);
+    }
+
+    #[test]
+    fn reader_lines_match_whole_input_splitting() {
+        let mut reader = io::Cursor::new(b"a\r\nb\r".as_slice());
+        let mut lines = Vec::new();
+        visit_lines(&mut reader, |line| {
+            lines.push(line.to_string());
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(lines, split_lines("a\r\nb\r"));
+    }
+
+    #[test]
+    fn visiting_lines_stops_when_the_callback_returns_false() {
+        let mut reader = io::Cursor::new(b"a\nb\nc\n".as_slice());
+        let mut lines = Vec::new();
+        visit_lines(&mut reader, |line| {
+            lines.push(line.to_string());
+            Ok(line != "b")
+        })
+        .unwrap();
+        assert_eq!(lines, vec!["a", "b"]);
     }
 
     #[test]

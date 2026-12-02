@@ -1817,6 +1817,60 @@ fn string_predicates_report_match_status() {
 }
 
 #[test]
+fn string_predicates_stop_at_an_early_match() {
+    use std::io::Write;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut child = cerf()
+        .args(["-c", "str.contains needle"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn cerf");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(b"needle\n").expect("write stdin");
+    stdin.flush().expect("flush stdin");
+
+    // Keep stdin open: the predicate must exit on the match, not wait for EOF.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().expect("wait for cerf") {
+            assert_eq!(status.code(), Some(0));
+            return;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("str.contains waited for EOF after an early match");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn string_stdin_keeps_a_trailing_carriage_return() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args(["-c", "str.len"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"a\r\nb\r")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n2\n");
+}
+
+#[test]
 fn string_options_may_follow_operands() {
     for (script, expected) in [
         ("str.search HELLO -i hello", "hello\n"),

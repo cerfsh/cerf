@@ -64,9 +64,7 @@ pub fn run_contains(args: &[String], _state: &mut ShellState) -> (ExecutionResul
 
 fn length(args: &[String]) -> util::Outcome {
     let operands = operands(args)?;
-    let inputs = util::read_inputs(&operands)?;
-    let lengths = inputs.iter().map(|input| input.chars().count().to_string());
-    util::write_lines(lengths)?;
+    util::map_inputs(&operands, |input| Ok(input.chars().count().to_string()))?;
     Ok(0)
 }
 
@@ -82,12 +80,16 @@ fn predicate(kind: Kind, missing: &str, args: &[String]) -> util::Outcome {
     };
     let matcher = util::compile(&expression, ignore_case)?;
 
-    let inputs = util::read_inputs(&rest[1..])?;
-    Ok(if inputs.iter().any(|input| matcher.is_match(input)) {
-        0
-    } else {
-        1
-    })
+    let mut found = false;
+    util::for_each_input(&rest[1..], |input| {
+        if matcher.is_match(input) {
+            found = true;
+            Ok(false)
+        } else {
+            Ok(true)
+        }
+    })?;
+    Ok(if found { 0 } else { 1 })
 }
 
 fn operands(args: &[String]) -> Result<Vec<String>, StrError> {

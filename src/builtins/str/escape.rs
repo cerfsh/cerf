@@ -46,16 +46,13 @@ pub fn run_unescape(args: &[String], _state: &mut ShellState) -> (ExecutionResul
 
 fn run(args: &[String], unescape: bool) -> util::Outcome {
     let (format, rest) = parse_args(args)?;
-    let inputs = util::read_inputs(&rest)?;
-    let mut outputs = Vec::with_capacity(inputs.len());
-    for input in &inputs {
-        outputs.push(if unescape {
-            unescape_value(format, input)?
+    util::map_inputs(&rest, |input| {
+        if unescape {
+            unescape_value(format, input)
         } else {
-            escape_value(format, input)
-        });
-    }
-    util::write_lines(&outputs)?;
+            Ok(escape_value(format, input))
+        }
+    })?;
     Ok(0)
 }
 

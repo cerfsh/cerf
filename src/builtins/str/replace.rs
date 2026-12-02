@@ -36,41 +36,26 @@ fn replace(args: &[String]) -> util::Outcome {
     };
     let matcher = util::compile(&expression, options.ignore_case)?;
 
-    let inputs = util::read_inputs(&rest[2..])?;
-    let outputs = transform(&inputs, &matcher, replacement, &options);
-    util::write_lines(&outputs)?;
+    util::map_inputs(&rest[2..], |input| {
+        Ok(replace_input(input, &matcher, replacement, &options))
+    })?;
     Ok(0)
 }
 
-fn transform(
-    inputs: &[String],
-    matcher: &Regex,
-    replacement: &str,
-    options: &Options,
-) -> Vec<String> {
+fn replace_input(input: &str, matcher: &Regex, replacement: &str, options: &Options) -> String {
     if options.regex {
-        inputs
-            .iter()
-            .map(|input| {
-                if options.first {
-                    matcher.replace(input, replacement).into_owned()
-                } else {
-                    matcher.replace_all(input, replacement).into_owned()
-                }
-            })
-            .collect()
+        if options.first {
+            matcher.replace(input, replacement).into_owned()
+        } else {
+            matcher.replace_all(input, replacement).into_owned()
+        }
     } else {
-        inputs
-            .iter()
-            .map(|input| {
-                let replacement = NoExpand(replacement);
-                if options.first {
-                    matcher.replace(input, replacement).into_owned()
-                } else {
-                    matcher.replace_all(input, replacement).into_owned()
-                }
-            })
-            .collect()
+        let replacement = NoExpand(replacement);
+        if options.first {
+            matcher.replace(input, replacement).into_owned()
+        } else {
+            matcher.replace_all(input, replacement).into_owned()
+        }
     }
 }
 
@@ -118,7 +103,7 @@ mod tests {
             regex::escape(&rest[0])
         };
         let matcher = util::compile(&expression, options.ignore_case).unwrap();
-        transform(&[input.to_string()], &matcher, &rest[1], &options).remove(0)
+        replace_input(input, &matcher, &rest[1], &options)
     }
 
     #[test]
