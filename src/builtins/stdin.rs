@@ -14,8 +14,25 @@ impl Stdin {
     }
 
     /// Whether unread bytes can be given back after a read-ahead.
+    #[cfg(unix)]
     pub fn is_seekable(&mut self) -> bool {
         self.0.stream_position().is_ok()
+    }
+
+    /// Only regular files can rewind. Windows reports some pipes as seekable,
+    /// so ask the handle type instead of trying to seek.
+    #[cfg(windows)]
+    pub fn is_seekable(&mut self) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
+
+        let handle = self.0.as_raw_handle() as _;
+        unsafe { GetFileType(handle) == FILE_TYPE_DISK }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn is_seekable(&mut self) -> bool {
+        false
     }
 
     /// Give read-ahead back to a seekable source so a redirect that stays
