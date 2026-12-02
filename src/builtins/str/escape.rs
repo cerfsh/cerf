@@ -236,6 +236,12 @@ fn read_hex4(characters: &mut std::str::Chars<'_>) -> Result<u32, StrError> {
             return Err(StrError::usage("incomplete unicode escape"));
         };
         digits.push(digit);
+        if !digit.is_ascii_hexdigit() {
+            return Err(StrError::usage(format!(
+                "invalid unicode escape: \\u{}",
+                digits
+            )));
+        }
     }
     u32::from_str_radix(&digits, 16)
         .map_err(|_| StrError::usage(format!("invalid unicode escape: \\u{}", digits)))
@@ -344,6 +350,13 @@ mod tests {
         assert_eq!(json_unescape("\\u0041").unwrap(), "A");
         assert_eq!(json_unescape("\\uD83D\\uDE00").unwrap(), "😀");
         assert_eq!(json_unescape("\\uD83D").unwrap_err().code, 2);
+    }
+
+    #[test]
+    fn json_unescaping_rejects_non_hex_unicode_digits() {
+        for escape in ["\\u+041", "\\u-041", "\\u00G1", "\\u 041", "\\u0x41"] {
+            assert_eq!(json_unescape(escape).unwrap_err().code, 2, "{escape}");
+        }
     }
 
     #[test]
