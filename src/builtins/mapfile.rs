@@ -1,4 +1,5 @@
 use crate::builtins::registry::CommandInfo;
+use crate::builtins::stdin::Stdin;
 use crate::engine::state::{ExecutionResult, ShellState, Variable};
 use std::io::{self, BufRead};
 
@@ -27,30 +28,32 @@ pub fn mapfile_runner(args: &[String], state: &mut ShellState) -> (ExecutionResu
         }
     }
 
-    let mut lines = Vec::new();
-    let stdin = io::stdin();
-    let mut handle = stdin.lock();
-
-    loop {
-        let mut line = String::new();
-        match handle.read_line(&mut line) {
-            Ok(0) => break, // EOF
-            Ok(_) => {
-                if remove_newline {
-                    while line.ends_with('\n') || line.ends_with('\r') {
-                        line.pop();
-                    }
-                }
-                lines.push(line);
-            }
-            Err(e) => {
-                eprintln!("cerf: mapfile: read error: {}", e);
-                return (ExecutionResult::KeepRunning, 1);
-            }
+    match Stdin::open()
+        .and_then(|mut stdin| stdin.with_buffer(|reader| read_lines(reader, remove_newline)))
+    {
+        Ok(lines) => {
+            state.set_var(&array_name, Variable::new_array(lines));
+            (ExecutionResult::KeepRunning, 0)
+        }
+        Err(error) => {
+            eprintln!("cerf: mapfile: read error: {}", error);
+            (ExecutionResult::KeepRunning, 1)
         }
     }
+}
 
-    state.set_var(&array_name, Variable::new_array(lines));
-
-    (ExecutionResult::KeepRunning, 0)
+fn read_lines(reader: &mut dyn BufRead, remove_newline: bool) -> io::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(lines);
+        }
+        if remove_newline {
+            while line.ends_with('\n') || line.ends_with('\r') {
+                line.pop();
+            }
+        }
+        lines.push(line);
+    }
 }

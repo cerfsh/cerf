@@ -1,6 +1,7 @@
 use crate::builtins::registry::CommandInfo;
+use crate::builtins::stdin::Stdin;
 use crate::engine::state::{ExecutionResult, ShellState};
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "io.read",
@@ -57,8 +58,12 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
         let _ = io::stdout().flush();
     }
 
-    let stdin = io::stdin();
-    let mut handle = stdin.lock();
+    // Read through the descriptor one line at a time without buffering
+    // read-ahead, so a following command sees the lines this one did not use.
+    let mut handle = match Stdin::open() {
+        Ok(handle) => handle,
+        Err(error) => return Err(format!("read error: {}", error)),
+    };
     let mut line = String::new();
 
     match handle.read_line(&mut line) {
@@ -88,7 +93,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
                     }
                     final_line.push_str(&next_line);
                 }
-                Err(_) => break,
+                Err(e) => return Err(format!("read error: {}", e)),
             }
         }
     }

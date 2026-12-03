@@ -140,10 +140,15 @@ fn restore_scoped_assignments(state: &mut ShellState, saved: Vec<SavedAssignment
     }
 }
 
-fn internal_command(name: &str, args: &[String]) -> Command {
+fn internal_command(name: &str, args: &[String], private_pipe: bool) -> Command {
     let executable = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("cerf"));
     let mut command = Command::new(executable);
-    command.arg("--internal-builtin").arg(name).args(args);
+    let mode = if private_pipe {
+        "--internal-pipe-builtin"
+    } else {
+        "--internal-builtin"
+    };
+    command.arg(mode).arg(name).args(args);
     command
 }
 
@@ -152,7 +157,7 @@ pub(crate) fn execute_isolated(
     args: &[String],
     state: &mut ShellState,
 ) -> (ExecutionResult, i32) {
-    let command = internal_command(name, args);
+    let command = internal_command(name, args, false);
     let cmd = crate::parser::SimpleCommand {
         assignments: Vec::new(),
         name: Some(name.to_string()),
@@ -776,7 +781,7 @@ fn execute_simple(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResu
                 None => (name.as_str(), args.as_slice()),
             };
             let assignments = expanded_assignments(&cmd.assignments, state);
-            let mut command = internal_command(launch_name, launch_args);
+            let mut command = internal_command(launch_name, launch_args, false);
             command.envs(assignments.iter().map(|(key, value)| (key, value)));
             // Background builtins run in a child process, so hand them a
             // launch-time copy of the variables and options.
@@ -1005,6 +1010,12 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
         }
 
         let is_builtin = func_body.is_none() && builtins::registry::find_command(&name).is_some();
+        // Only these readers use Stdin without dispatching nested commands.
+        // A preceding pipe is private to this child unless a redirect can
+        // replace fd 0. Inherited input may still be needed by the parent.
+        let private_pipe = prev_stdout.is_some()
+            && (name.starts_with("str.") || matches!(name.as_str(), "fs.cat" | "io.mapfile"))
+            && cmd.redirects().iter().all(|redirect| redirect.fd != 0);
         let resolved = if script.is_some() || is_builtin {
             std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("cerf"))
         } else {
@@ -1017,7 +1028,7 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
             command.arg("-c").arg(script);
             command
         } else if is_builtin {
-            internal_command(&name, &args)
+            internal_command(&name, &args, private_pipe)
         } else {
             let is_batch = resolved.extension().is_some_and(|e| {
                 let e = e.to_string_lossy().to_lowercase();
@@ -1040,7 +1051,7 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
             command.arg("-c").arg(script);
             command
         } else if is_builtin {
-            internal_command(&name, &args)
+            internal_command(&name, &args, private_pipe)
         } else {
             let mut command = Command::new(&resolved);
             command.args(&args);
