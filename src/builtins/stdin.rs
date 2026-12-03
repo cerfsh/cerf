@@ -1,4 +1,26 @@
-use std::io::{self, BufRead, Read, Seek, SeekFrom};
+use std::cell::RefCell;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::rc::Rc;
+
+type PipeReader = Rc<RefCell<BufReader<File>>>;
+
+thread_local! {
+    static PIPE_INPUT: RefCell<Option<PipeReader>> = const { RefCell::new(None) };
+}
+
+/// Run a direct builtin with the private read end of a pipeline. The reader
+/// lives for the whole invocation, including when the builtin reopens stdin.
+/// When the builtin exits there is no other reader to hand the pipe back to.
+pub fn with_private_pipe<T>(run: impl FnOnce() -> T) -> T {
+    let pipe = stdin_file()
+        .ok()
+        .map(|file| Rc::new(RefCell::new(BufReader::new(file))));
+    let previous = PIPE_INPUT.replace(pipe);
+    let result = run();
+    PIPE_INPUT.replace(previous);
+    result
+}
 
 /// Standard input read through its own descriptor.
 ///
@@ -6,29 +28,43 @@ use std::io::{self, BufRead, Read, Seek, SeekFrom};
 /// redirection: a command that reads ahead from a temporary redirect would
 /// leave those bytes for the next command to consume from a different source.
 /// Read files and pipes through a copy of the descriptor to avoid that buffer.
-pub struct Stdin(std::fs::File);
+pub struct Stdin(Input);
+
+enum Input {
+    Descriptor(File),
+    PrivatePipe(PipeReader),
+}
 
 impl Stdin {
     pub fn open() -> io::Result<Self> {
-        stdin_file().map(Self)
+        let input = match PIPE_INPUT.with_borrow(Clone::clone) {
+            Some(pipe) => Input::PrivatePipe(pipe),
+            None => Input::Descriptor(stdin_file()?),
+        };
+        Ok(Self(input))
     }
 
     /// Read with command-local buffering, keeping unread data available to
     /// later commands even if this one stops early.
     pub fn with_buffer<T>(&mut self, read: impl FnOnce(&mut dyn BufRead) -> T) -> T {
+        let file = match &mut self.0 {
+            Input::Descriptor(file) => file,
+            Input::PrivatePipe(pipe) => return read(&mut *pipe.borrow_mut()),
+        };
+
         #[cfg(windows)]
-        if self.is_console() {
+        if is_console(file) {
             // Rust decodes console input from UTF-16. All in-process readers
             // share that console buffer and bypass it for non-console input.
             return read(&mut io::stdin().lock());
         }
 
-        let seekable = self.is_seekable();
+        let seekable = is_seekable(file);
         let mut reader = if seekable {
-            io::BufReader::new(&mut self.0)
+            BufReader::new(file)
         } else {
             // A pipe cannot rewind, so line reads must not read ahead.
-            io::BufReader::with_capacity(1, &mut self.0)
+            BufReader::with_capacity(1, file)
         };
         let result = read(&mut reader);
         let unread = reader.buffer().len();
@@ -38,51 +74,52 @@ impl Stdin {
         result
     }
 
-    /// Whether unread bytes can be given back after a read-ahead.
-    #[cfg(unix)]
-    fn is_seekable(&mut self) -> bool {
-        self.0.stream_position().is_ok()
-    }
-
-    /// Only regular files can rewind. Windows reports some pipes as seekable,
-    /// so ask the handle type instead of trying to seek.
-    #[cfg(windows)]
-    fn is_seekable(&mut self) -> bool {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
-
-        let handle = self.0.as_raw_handle() as _;
-        // SAFETY: The handle is borrowed from an open file.
-        unsafe { GetFileType(handle) == FILE_TYPE_DISK }
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    fn is_seekable(&mut self) -> bool {
-        false
-    }
-
-    #[cfg(windows)]
-    fn is_console(&self) -> bool {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::Console::GetConsoleMode;
-
-        let mut mode = 0;
-        // SAFETY: The handle is borrowed from an open file and mode is writable.
-        unsafe { GetConsoleMode(self.0.as_raw_handle(), &mut mode) != 0 }
-    }
-
-    /// Read one line, including its terminating newline, without reading
-    /// ahead. This keeps later commands on the same descriptor from losing
-    /// bytes that belong to them. Interrupted reads are retried like the
-    /// buffered line reader does.
+    /// Read one line, including its terminating newline. Avoid read-ahead on
+    /// shared descriptors so a later command can read from the same source.
     pub fn read_line(&mut self, line: &mut String) -> io::Result<usize> {
+        let file = match &mut self.0 {
+            Input::Descriptor(file) => file,
+            Input::PrivatePipe(pipe) => return pipe.borrow_mut().read_line(line),
+        };
+
         #[cfg(windows)]
-        if self.is_console() {
+        if is_console(file) {
             return io::stdin().lock().read_line(line);
         }
 
-        read_line_unbuffered(&mut self.0, line)
+        read_line_unbuffered(file, line)
     }
+}
+
+/// Whether unread bytes can be given back after a read-ahead.
+#[cfg(unix)]
+fn is_seekable(file: &mut File) -> bool {
+    file.stream_position().is_ok()
+}
+
+/// Windows reports some pipes as seekable, so ask the handle type instead.
+#[cfg(windows)]
+fn is_seekable(file: &mut File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
+
+    // SAFETY: The handle is borrowed from an open file.
+    unsafe { GetFileType(file.as_raw_handle()) == FILE_TYPE_DISK }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn is_seekable(_: &mut File) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn is_console(file: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Console::GetConsoleMode;
+
+    let mut mode = 0;
+    // SAFETY: The handle is borrowed from an open file and mode is writable.
+    unsafe { GetConsoleMode(file.as_raw_handle(), &mut mode) != 0 }
 }
 
 fn read_line_unbuffered<R: Read>(source: &mut R, line: &mut String) -> io::Result<usize> {

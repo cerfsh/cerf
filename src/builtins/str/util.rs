@@ -86,9 +86,8 @@ impl Default for LineSink {
 /// Visit each input in turn: the operands, or standard input one line at a
 /// time when there are none. Returning `false` from `visit` stops early.
 ///
-/// A stream that cannot rewind is read without read-ahead, so records the
-/// visitor did not reach, whether it stopped early or failed, stay available
-/// to later commands.
+/// Unread records stay with the input source if the visitor stops early or
+/// fails, so a later reader can still see them.
 pub fn for_each_input<F>(operands: &[String], mut visit: F) -> Result<(), StrError>
 where
     F: FnMut(&str) -> Result<bool, StrError>,

@@ -18,6 +18,7 @@ pub static FG_JOB: AtomicUsize = AtomicUsize::new(0);
 /// Parsed command-line invocation.
 enum Cli {
     InternalBuiltin {
+        private_pipe: bool,
         name: String,
         args: Vec<String>,
     },
@@ -35,11 +36,12 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
     };
 
     match first.as_str() {
-        "--internal-builtin" => {
+        "--internal-builtin" | "--internal-pipe-builtin" => {
             let Some(name) = args.get(2) else {
-                return Err("--internal-builtin requires a builtin name".to_string());
+                return Err(format!("{first} requires a builtin name"));
             };
             Ok(Cli::InternalBuiltin {
+                private_pipe: first == "--internal-pipe-builtin",
                 name: name.clone(),
                 args: args[3..].to_vec(),
             })
@@ -83,8 +85,18 @@ fn main() -> ExitCode {
     };
 
     match cli {
-        Cli::InternalBuiltin { name, args } => {
-            return ExitCode::from(run_internal_builtin(&name, &args) as u8);
+        Cli::InternalBuiltin {
+            private_pipe,
+            name,
+            args,
+        } => {
+            let run = || run_internal_builtin(&name, &args);
+            let status = if private_pipe {
+                builtins::stdin::with_private_pipe(run)
+            } else {
+                run()
+            };
+            return ExitCode::from(status as u8);
         }
         Cli::Version => {
             println!("v{}", env!("CARGO_PKG_VERSION"));

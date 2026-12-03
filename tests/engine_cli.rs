@@ -2003,6 +2003,38 @@ fn string_predicate_leaves_unread_pipe_records_for_later_commands() {
 
 #[cfg(unix)]
 #[test]
+fn external_reader_gets_unread_pipe_bytes_after_temporary_redirect() {
+    use std::{io::Write, process::Stdio};
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    std::fs::write(
+        directory.path().join("redirect.txt"),
+        b"redirected\nignored\n",
+    )
+    .expect("write redirect");
+    let mut child = cerf()
+        .args([
+            "-c",
+            "str.contains needle && str.contains redirected < redirect.txt && /bin/cat",
+        ])
+        .current_dir(directory.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"needle\noriginal\n\x00\xff")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"original\n\x00\xff");
+}
+
+#[cfg(unix)]
+#[test]
 fn string_write_failure_leaves_unread_pipe_records_for_later_commands() {
     use std::io::Write;
     use std::process::Stdio;
