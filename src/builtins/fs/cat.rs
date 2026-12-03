@@ -1,4 +1,5 @@
 use crate::builtins::registry::CommandInfo;
+use crate::builtins::stdin::Stdin;
 use crate::engine::path::expand_home;
 use crate::engine::state::{ExecutionResult, ShellState};
 use std::fs::File;
@@ -55,16 +56,22 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
     for arg in files {
         let copied = if arg == "-" {
-            let stdin = io::stdin();
-            let mut reader = stdin.lock();
-            copy_reader(
-                &mut reader,
-                "-",
-                &mut handle,
-                &options,
-                &mut line_counter,
-                &mut prev_was_blank,
-            )
+            match Stdin::open() {
+                Ok(mut stdin) => stdin.with_buffer(|reader| {
+                    copy_reader(
+                        reader,
+                        arg,
+                        &mut handle,
+                        &options,
+                        &mut line_counter,
+                        &mut prev_was_blank,
+                    )
+                }),
+                Err(error) => {
+                    eprintln!("cerf: fs.cat: {}: {}", arg, error);
+                    false
+                }
+            }
         } else {
             let path = expand_home(arg);
             match File::open(&path) {
@@ -95,7 +102,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 }
 
 /// Copy one input to stdout, honoring line-numbering options.
-fn copy_reader<R: BufRead>(
+fn copy_reader<R: BufRead + ?Sized>(
     reader: &mut R,
     label: &str,
     out: &mut impl Write,

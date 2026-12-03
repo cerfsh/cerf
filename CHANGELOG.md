@@ -39,6 +39,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   A redirect that stays open also keeps its unread lines.
 - `fs.less` and `fs.more` read the pager prompt without buffering records that
   belong to later commands.
+- After `io.mapfile` or line-formatting `fs.cat` fails, later commands can still
+  read the remaining stdin lines without picking up bytes from an old redirect.
 - `io.read` retries interrupted reads, and a failed line continuation fails the
   command instead of committing the partial value with success.
 - String predicates exit 2 when standard input cannot be read, so status 1

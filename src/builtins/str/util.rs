@@ -96,26 +96,10 @@ where
 
     let mut source =
         Stdin::open().map_err(|error| StrError::runtime(format!("read error: {}", error)))?;
-    let seekable = source.is_seekable();
-    // A stream that cannot rewind must not read past the line the visitor
-    // stops on, even when it stops because a write failed; one-byte reads
-    // leave the rest of the descriptor untouched.
-    let mut reader = if seekable {
-        io::BufReader::new(source)
-    } else {
-        io::BufReader::with_capacity(1, source)
-    };
-    let outcome = visit_lines(&mut reader, visit);
-    if seekable {
-        let unread = reader.buffer().len() as u64;
-        if unread > 0 {
-            reader.get_mut().rewind(unread);
-        }
-    }
-    outcome
+    source.with_buffer(|reader| visit_lines(reader, visit))
 }
 
-fn visit_lines<R, F>(reader: &mut R, mut visit: F) -> Result<(), StrError>
+fn visit_lines<R, F>(mut reader: R, mut visit: F) -> Result<(), StrError>
 where
     R: BufRead,
     F: FnMut(&str) -> Result<bool, StrError>,

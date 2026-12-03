@@ -538,6 +538,59 @@ fn cat_reads_stdin_without_operands_and_for_dash() {
 }
 
 #[test]
+fn mapfile_read_error_leaves_unread_pipe_lines_for_later_commands() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args([
+            "-c",
+            "io.mapfile || io.echo failed; io.read x; io.echo \"x=[$x]\"; str.trim",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"\xff\nsecond\n third \n")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"failed\nx=[second]\nthird\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn numbered_cat_write_error_leaves_unread_file_lines_for_later_commands() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("input.txt");
+    std::fs::write(&input, b"first\nsecond\nthird\n").expect("write input");
+    let (reader, writer) = std::io::pipe().expect("create stdout pipe");
+    drop(reader);
+    let output = cerf()
+        .args([
+            "-c",
+            "fs.cat -n || io.read x; io.echo \"x=[$x]\" > result.txt",
+        ])
+        .current_dir(directory.path())
+        .stdin(std::fs::File::open(input).expect("open input"))
+        .stdout(writer)
+        .output()
+        .expect("run cerf");
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("fs.cat:"),
+        "{output:?}"
+    );
+    let result = std::fs::read_to_string(directory.path().join("result.txt")).expect("read result");
+    assert!(result.ends_with("x=[second]\n"), "result was {result:?}");
+}
+
+#[test]
 fn less_prompt_does_not_consume_following_input() {
     use std::io::Write;
     use std::process::Stdio;
