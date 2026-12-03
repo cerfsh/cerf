@@ -1,7 +1,8 @@
 use crate::builtins::registry::CommandInfo;
 use crate::builtins::str::util::{self, StrError};
 use crate::engine::state::{ExecutionResult, ShellState};
-use regex::{NoExpand, Regex};
+use regex::{Captures, Regex};
+use std::io::{self, Write};
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "str.replace",
@@ -36,27 +37,79 @@ fn replace(args: &[String]) -> util::Outcome {
     };
     let matcher = util::compile(&expression, options.ignore_case)?;
 
-    util::map_inputs(&rest[2..], |input| {
-        Ok(replace_input(input, &matcher, replacement, &options))
+    let mut sink = util::LineSink::new();
+    util::for_each_input(&rest[2..], |input| {
+        sink.write_line(|out| write_replaced(input, &matcher, replacement, &options, out))?;
+        Ok(true)
     })?;
+    sink.finish()?;
     Ok(0)
 }
 
-fn replace_input(input: &str, matcher: &Regex, replacement: &str, options: &Options) -> String {
-    if options.regex {
-        if options.first {
-            matcher.replace(input, replacement).into_owned()
-        } else {
-            matcher.replace_all(input, replacement).into_owned()
+fn write_replaced(
+    input: &str,
+    matcher: &Regex,
+    replacement: &str,
+    options: &Options,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let limit = if options.first { 1 } else { usize::MAX };
+    let mut end = 0;
+    if options.regex && replacement.contains('$') {
+        for captures in matcher.captures_iter(input).take(limit) {
+            let matched = captures.get(0).expect("capture 0 is the whole match");
+            out.write_all(&input.as_bytes()[end..matched.start()])?;
+            write_expansion(replacement, &captures, out)?;
+            end = matched.end();
         }
     } else {
-        let replacement = NoExpand(replacement);
-        if options.first {
-            matcher.replace(input, replacement).into_owned()
-        } else {
-            matcher.replace_all(input, replacement).into_owned()
+        for matched in matcher.find_iter(input).take(limit) {
+            out.write_all(&input.as_bytes()[end..matched.start()])?;
+            out.write_all(replacement.as_bytes())?;
+            end = matched.end();
         }
     }
+    out.write_all(&input.as_bytes()[end..])
+}
+
+/// Use the same replacement syntax as `Captures::expand`, writing each capture
+/// directly so even a single match cannot build an unbounded expansion.
+fn write_expansion(
+    mut replacement: &str,
+    captures: &Captures<'_>,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    while let Some((literal, after_dollar)) = replacement.split_once('$') {
+        out.write_all(literal.as_bytes())?;
+        if let Some(rest) = after_dollar.strip_prefix('$') {
+            out.write_all(b"$")?;
+            replacement = rest;
+        } else if let Some((reference, rest)) = capture_reference(after_dollar) {
+            let matched = match reference.parse::<usize>() {
+                Ok(index) => captures.get(index),
+                Err(_) => captures.name(reference),
+            };
+            if let Some(matched) = matched {
+                out.write_all(matched.as_str().as_bytes())?;
+            }
+            replacement = rest;
+        } else {
+            out.write_all(b"$")?;
+            replacement = after_dollar;
+        }
+    }
+    out.write_all(replacement.as_bytes())
+}
+
+fn capture_reference(after_dollar: &str) -> Option<(&str, &str)> {
+    if let Some(braced) = after_dollar.strip_prefix('{') {
+        return braced.split_once('}');
+    }
+    let length = after_dollar
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        .count();
+    (length != 0).then(|| after_dollar.split_at(length))
 }
 
 fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), StrError> {
@@ -103,7 +156,9 @@ mod tests {
             regex::escape(&rest[0])
         };
         let matcher = util::compile(&expression, options.ignore_case).unwrap();
-        replace_input(input, &matcher, &rest[1], &options)
+        let mut output = Vec::new();
+        write_replaced(input, &matcher, &rest[1], &options, &mut output).unwrap();
+        String::from_utf8(output).unwrap()
     }
 
     #[test]
@@ -122,6 +177,24 @@ mod tests {
             run(&["-r", "(\\w+)@(\\w+)", "$2:$1"], "user@host"),
             "host:user"
         );
+    }
+
+    #[test]
+    fn streams_regex_expansion_with_the_same_capture_syntax() {
+        let pattern = r"(?<letter>é)(x)?";
+        let replacement = "${letter}x/$2/$1x/${+01}/$$/${}/$-/${unclosed$1";
+        let input = "préx é!";
+        let matcher = Regex::new(pattern).unwrap();
+        assert_eq!(
+            run(&["-r", pattern, replacement], input),
+            matcher.replace_all(input, replacement)
+        );
+    }
+
+    #[test]
+    fn empty_matches_respect_unicode_boundaries() {
+        assert_eq!(run(&["", "-"], "é"), "-é-");
+        assert_eq!(run(&["-r", "", "$0."], "é"), ".é.");
     }
 
     #[test]

@@ -29,6 +29,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   is not part of a CRLF delimiter.
 - `str.join` writes its result as lines arrive instead of retaining the whole
   stream and the joined output in memory.
+- `str.replace` streams literal replacements and regex capture expansions, so
+  it can produce large results without storing the expanded record in memory.
 - `str.*` visitors on a pipe stop without reading ahead when a write fails, so
   later commands can still read the records the visitor did not visit.
 - `str.*` rejects a standard-input record larger than 8 MiB and discards it

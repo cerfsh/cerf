@@ -58,7 +58,15 @@ impl LineSink {
     }
 
     pub fn line(&mut self, value: &str) -> Result<(), StrError> {
-        writeln!(self.handle, "{}", value)
+        self.write_line(|out| out.write_all(value.as_bytes()))
+    }
+
+    pub fn write_line(
+        &mut self,
+        write: impl FnOnce(&mut io::StdoutLock<'_>) -> io::Result<()>,
+    ) -> Result<(), StrError> {
+        write(&mut self.handle)
+            .and_then(|()| self.handle.write_all(b"\n"))
             .map_err(|error| StrError::runtime(format!("write error: {}", error)))
     }
 
