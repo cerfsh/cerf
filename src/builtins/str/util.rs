@@ -116,6 +116,12 @@ where
             break;
         }
         if buffer.len() > MAX_RECORD_BYTES && buffer.last() != Some(&b'\n') {
+            // Leave stdin at the next record without buffering the rejected tail.
+            reader.skip_until(b'\n').map_err(|error| {
+                StrError::runtime(format!(
+                    "read error discarding oversized input record: {error}"
+                ))
+            })?;
             return Err(StrError::runtime(format!(
                 "input record exceeds {} bytes",
                 MAX_RECORD_BYTES
@@ -246,15 +252,21 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_record_is_rejected() {
-        let input = vec![b'x'; MAX_RECORD_BYTES + 1];
+    fn an_oversized_record_is_rejected_and_discarded() {
+        let mut input = vec![b'x'; MAX_RECORD_BYTES + 1];
+        input.extend_from_slice(b"suffix\nnext\n");
         let mut reader = io::Cursor::new(input);
         let error = visit_lines(&mut reader, |_| Ok(true)).unwrap_err();
+        assert_eq!(error.code, 2);
         assert!(
             error.message.contains("record exceeds"),
             "unexpected error: {}",
             error.message
         );
+
+        let mut next_line = String::new();
+        reader.read_line(&mut next_line).unwrap();
+        assert_eq!(next_line, "next\n");
     }
 
     #[test]
