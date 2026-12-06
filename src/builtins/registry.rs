@@ -72,6 +72,21 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::net::tunnel::COMMAND_INFO,
     builtins::net::wfp::COMMAND_INFO,
     builtins::net::whoami::COMMAND_INFO,
+    builtins::str::search::COMMAND_INFO_SEARCH,
+    builtins::str::search::COMMAND_INFO_MATCH,
+    builtins::str::replace::COMMAND_INFO,
+    builtins::str::count::COMMAND_INFO,
+    builtins::str::slice::COMMAND_INFO,
+    builtins::str::split::COMMAND_INFO,
+    builtins::str::join::COMMAND_INFO,
+    builtins::str::trim::COMMAND_INFO,
+    builtins::str::case::COMMAND_INFO,
+    builtins::str::escape::COMMAND_INFO_ESCAPE,
+    builtins::str::escape::COMMAND_INFO_UNESCAPE,
+    builtins::str::inspect::COMMAND_INFO_LEN,
+    builtins::str::inspect::COMMAND_INFO_STARTS,
+    builtins::str::inspect::COMMAND_INFO_ENDS,
+    builtins::str::inspect::COMMAND_INFO_CONTAINS,
 ];
 
 pub fn find_command(name: &str) -> Option<&'static CommandInfo> {

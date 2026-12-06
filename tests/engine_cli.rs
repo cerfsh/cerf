@@ -538,6 +538,93 @@ fn cat_reads_stdin_without_operands_and_for_dash() {
 }
 
 #[test]
+fn mapfile_read_error_leaves_unread_pipe_lines_for_later_commands() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args([
+            "-c",
+            "io.mapfile || io.echo failed; io.read x; io.echo \"x=[$x]\"; str.trim",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"\xff\nsecond\n third \n")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"failed\nx=[second]\nthird\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn numbered_cat_write_error_leaves_unread_file_lines_for_later_commands() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("input.txt");
+    std::fs::write(&input, b"first\nsecond\nthird\n").expect("write input");
+    let (reader, writer) = std::io::pipe().expect("create stdout pipe");
+    drop(reader);
+    let output = cerf()
+        .args([
+            "-c",
+            "fs.cat -n || io.read x; io.echo \"x=[$x]\" > result.txt",
+        ])
+        .current_dir(directory.path())
+        .stdin(std::fs::File::open(input).expect("open input"))
+        .stdout(writer)
+        .output()
+        .expect("run cerf");
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("fs.cat:"),
+        "{output:?}"
+    );
+    let result = std::fs::read_to_string(directory.path().join("result.txt")).expect("read result");
+    assert!(result.ends_with("x=[second]\n"), "result was {result:?}");
+}
+
+#[test]
+fn less_prompt_does_not_consume_following_input() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("input.txt");
+    let output_path = directory.path().join("less.out");
+    let contents: String = (0..24).map(|line| format!("line{line}\n")).collect();
+    std::fs::write(&path, contents).expect("write input");
+
+    let mut child = cerf()
+        .args([
+            "-c",
+            &format!(
+                "fs.less '{}' > '{}'; io.read x; io.echo \"x=[$x]\"",
+                path.display(),
+                output_path.display()
+            ),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"q\nsecond\n")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[second]\n");
+}
+
+#[test]
 fn glob_does_not_match_dotfiles_unless_asked() {
     let directory = tempfile::tempdir().expect("temporary directory");
     std::fs::write(directory.path().join("a.txt"), "").expect("write a.txt");
@@ -1512,5 +1599,536 @@ fn huge_timeouts_are_rejected_without_panicking() {
             "{command} stderr: {:?}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+}
+
+#[test]
+fn string_search_and_match_filter_stdin() {
+    let matched = cerf()
+        .args(["-c", "io.printf 'alpha\\nbeta\\ngamma\\n' | str.search et"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(matched.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&matched.stdout), "beta\n");
+
+    let missing = cerf()
+        .args(["-c", "io.printf 'alpha\\nbeta\\n' | str.search zzz"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+
+    let regex = cerf()
+        .args(["-c", "io.printf 'alpha\\nbeta\\ngamma\\n' | str.match '^g'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(regex.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&regex.stdout), "gamma\n");
+}
+
+#[test]
+fn string_search_matches_literally() {
+    let output = cerf()
+        .args(["-c", "str.search '.*' 'a.*b' 'axb'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a.*b\n");
+}
+
+#[test]
+fn string_match_rejects_an_invalid_regex() {
+    let output = cerf()
+        .args(["-c", "str.match '(' x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("invalid pattern"),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn string_count_and_replace_work_on_stdin() {
+    let counted = cerf()
+        .args(["-c", "io.printf 'a1b22c333' | str.count -r '[0-9]+'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(counted.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&counted.stdout), "3\n");
+
+    let replaced = cerf()
+        .args(["-c", "io.printf 'a1b22c333' | str.replace -r '[0-9]+' '#'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&replaced.stdout), "a#b#c#\n");
+}
+
+#[test]
+fn string_replace_keeps_literal_dollars_and_expands_regex_groups() {
+    let literal = cerf()
+        .args(["-c", "str.replace x '$1' x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&literal.stdout), "$1\n");
+
+    let regex = cerf()
+        .args(["-c", "str.replace -r '(\\w+)@(\\w+)' '$2:$1' user@host"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&regex.stdout), "host:user\n");
+
+    let first = cerf()
+        .args(["-c", "str.replace --first an X banana"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&first.stdout), "bXana\n");
+}
+
+#[test]
+fn string_count_rejects_an_invalid_regex() {
+    let output = cerf()
+        .args(["-c", "str.count -r '[' x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn string_split_and_join_round_trip_a_pipeline() {
+    let output = cerf()
+        .args(["-c", "str.split , a,b,c | str.join -"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a-b-c\n");
+
+    let characters = cerf()
+        .args(["-c", "str.split '' abc"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&characters.stdout), "a\nb\nc\n");
+
+    let limited = cerf()
+        .args(["-c", "str.split -n 2 , a,b,c"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&limited.stdout), "a\nb,c\n");
+
+    let regex = cerf()
+        .args(["-c", "str.split -r '[0-9]+' 'a1b22c'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&regex.stdout), "a\nb\nc\n");
+
+    let stdin = cerf()
+        .args(["-c", "io.printf 'a\\nb\\n' | str.join ,"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&stdin.stdout), "a,b\n");
+}
+
+#[test]
+fn string_slice_uses_character_indexes() {
+    let output = cerf()
+        .args(["-c", "str.slice -n 3 1 abcdef"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "bcd\n");
+
+    let negative = cerf()
+        .args(["-c", "str.slice -2 abcdef"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&negative.stdout), "ef\n");
+
+    let empty = cerf()
+        .args(["-c", "str.slice -n 0 1 abc"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&empty.stdout), "\n");
+}
+
+#[test]
+fn string_trim_strips_whitespace_and_characters() {
+    let output = cerf()
+        .args(["-c", "io.printf '  hello  \\n' | str.trim"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "hello\n");
+
+    let left = cerf()
+        .args(["-c", "str.trim --left --chars x 'xxhixx'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&left.stdout), "hixx\n");
+}
+
+#[test]
+fn string_case_converts_between_styles() {
+    for (style, input, expected) in [
+        ("snake", "HelloWorld", "hello_world\n"),
+        ("kebab", "HTTPServer", "http-server\n"),
+        ("camel", "hello-world", "helloWorld\n"),
+        ("pascal", "hello_world", "HelloWorld\n"),
+        ("upper", "mixed", "MIXED\n"),
+        ("title", "hELLO wORLD", "Hello World\n"),
+    ] {
+        let output = cerf()
+            .args(["-c", &format!("str.case {style} '{input}'")])
+            .output()
+            .expect("run cerf");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "style {style}"
+        );
+    }
+}
+
+#[test]
+fn string_case_rejects_unknown_styles() {
+    let output = cerf()
+        .args(["-c", "str.case shout x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn string_escape_round_trips_through_pipelines() {
+    let shell = cerf()
+        .args(["-c", "str.escape shell \"it's\" | str.unescape shell"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(shell.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&shell.stdout), "it's\n");
+
+    let url = cerf()
+        .args(["-c", "str.escape url 'a b/c'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&url.stdout), "a%20b%2Fc\n");
+
+    let json = cerf()
+        .args(["-c", "str.escape json 'a\"b'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&json.stdout), "a\\\"b\n");
+}
+
+#[test]
+fn string_unescape_rejects_invalid_escapes() {
+    let output = cerf()
+        .args(["-c", "str.unescape url '%ZZ'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("invalid percent escape"),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn string_commands_are_registered() {
+    for name in [
+        "str.search",
+        "str.match",
+        "str.replace",
+        "str.slice",
+        "str.split",
+        "str.join",
+        "str.trim",
+        "str.case",
+        "str.escape",
+        "str.unescape",
+        "str.len",
+        "str.starts",
+        "str.ends",
+        "str.contains",
+        "str.count",
+    ] {
+        let output = cerf()
+            .args(["-c", &format!("sys.type {name}")])
+            .output()
+            .expect("run cerf");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("is a shell builtin"),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+#[test]
+fn string_len_counts_characters() {
+    let output = cerf()
+        .args(["-c", "str.len 'héllo'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "5\n");
+
+    let stdin = cerf()
+        .args(["-c", "io.printf 'ab\\né\\n' | str.len"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&stdin.stdout), "2\n1\n");
+}
+
+#[test]
+fn string_predicates_report_match_status() {
+    for (script, expected) in [
+        ("str.starts pre prelude", 0),
+        ("str.starts pre lude", 1),
+        ("str.starts -i PRE prelude", 0),
+        ("str.ends ing testing", 0),
+        ("str.ends ing tested", 1),
+        ("str.contains ell hello", 0),
+        ("str.contains zzz hello", 1),
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(output.status.code(), Some(expected), "{script}");
+        assert!(output.stdout.is_empty(), "{script} printed output");
+    }
+
+    let stdin = cerf()
+        .args(["-c", "io.printf 'alpha\\nbeta\\n' | str.contains et"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(stdin.status.code(), Some(0));
+}
+
+#[test]
+fn string_predicates_stop_at_an_early_match() {
+    use std::io::Write;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut child = cerf()
+        .args(["-c", "str.contains needle"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn cerf");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(b"needle\n").expect("write stdin");
+    stdin.flush().expect("flush stdin");
+
+    // Keep stdin open: the predicate must exit on the match, not wait for EOF.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().expect("wait for cerf") {
+            assert_eq!(status.code(), Some(0));
+            return;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("str.contains waited for EOF after an early match");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn string_stdin_does_not_leak_a_redirect_into_later_reads() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("input.txt");
+    std::fs::write(&path, "needle\nsecond\nthird\n").expect("write input");
+
+    // The predicate stops at the first line; its remaining read-ahead must not
+    // be handed to a later command after stdin is restored.
+    let output = cerf()
+        .args([
+            "-c",
+            "str.contains needle < input.txt; io.read x; io.echo \"x=[$x]\"",
+        ])
+        .current_dir(directory.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[]\n");
+
+    // A redirect that covers both commands keeps its unread lines: `io.read`
+    // only succeeds while the second line is still reachable. The status is
+    // asserted rather than the value because Windows runs a redirected block
+    // in a subshell that re-quotes its script, so `$x` would stay literal.
+    let output = cerf()
+        .args([
+            "-c",
+            "if true { str.contains needle; io.read x } < input.txt",
+        ])
+        .current_dir(directory.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+
+    // `io.read` must not leave buffered bytes that `str.join` would print as
+    // if they came from its own standard input.
+    let output = cerf()
+        .args(["-c", &format!("io.read x < {}; str.join ,", path.display())])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "\n");
+}
+
+#[test]
+fn string_predicate_leaves_unread_pipe_records_for_later_commands() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args(["-c", "str.contains needle; io.read x; io.echo \"x=[$x]\""])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"needle\nsecond\n")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x=[second]\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn external_reader_gets_unread_pipe_bytes_after_temporary_redirect() {
+    use std::{io::Write, process::Stdio};
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    std::fs::write(
+        directory.path().join("redirect.txt"),
+        b"redirected\nignored\n",
+    )
+    .expect("write redirect");
+    let mut child = cerf()
+        .args([
+            "-c",
+            "str.contains needle && str.contains redirected < redirect.txt && /bin/cat",
+        ])
+        .current_dir(directory.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"needle\noriginal\n\x00\xff")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"original\n\x00\xff");
+}
+
+#[cfg(unix)]
+#[test]
+fn string_write_failure_leaves_unread_pipe_records_for_later_commands() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let result_path = directory.path().join("result.txt");
+    let script = format!(
+        "str.join ,; io.read x; io.echo \"x=[$x]\" > '{}'",
+        result_path.display()
+    );
+    let mut child = cerf()
+        .args(["-c", &script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    // Closing the read end makes the command's own stdout writes fail without
+    // depending on a platform-specific full device. Later output goes to a
+    // file so it can still be checked.
+    drop(child.stdout.take());
+    // A record large enough to make the buffered writer report the failed
+    // write before the rest of the input has been visited.
+    let first = "x".repeat(20_000);
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(format!("{first}\nsecond\nthird\n").as_bytes())
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("write error"),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&result_path).expect("read result"),
+        "x=[second]\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn string_predicate_read_error_is_not_a_no_match() {
+    let output = cerf()
+        .args(["-c", "str.contains needle < /"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("read error"),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn string_stdin_keeps_a_trailing_carriage_return() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args(["-c", "str.len"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"a\r\nb\r")
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n2\n");
+}
+
+#[test]
+fn string_options_may_follow_operands() {
+    for (script, expected) in [
+        ("str.search HELLO -i hello", "hello\n"),
+        ("str.split , -n 2 a,b,c", "a\nb,c\n"),
+        ("str.slice 1 -n 2 abcdef", "bc\n"),
+        ("str.trim '  x  ' --right", "  x\n"),
+        ("str.replace an X banana --first", "bXana\n"),
+        ("str.count a -i banana", "3\n"),
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{script}"
+        );
+        assert_eq!(output.status.code(), Some(0), "{script}");
     }
 }

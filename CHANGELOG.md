@@ -14,6 +14,43 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- `str.*` builtins for string work: `str.search`, `str.match`, `str.replace`,
+  `str.slice`, `str.split`, `str.join`, `str.trim`, `str.case`, `str.escape`,
+  `str.unescape`, `str.len`, `str.starts`, `str.ends`, `str.contains`, and
+  `str.count` (#8). Commands take operands or read standard input line by
+  line; literal matching is the default and `-r`/`--regex` selects patterns.
+
+### Fixed
+
+- `str.*` reads standard input one line at a time instead of buffering it all,
+  stops predicates at an early match, and keeps a trailing carriage return that
+  is not part of a CRLF delimiter.
+- `str.join` writes its result as lines arrive instead of retaining the whole
+  stream and the joined output in memory.
+- `str.replace` streams literal replacements and regex capture expansions, so
+  it can produce large results without storing the expanded record in memory.
+- `str.*` visitors on a pipe stop without reading ahead when a write fails, so
+  later commands can still read the records the visitor did not visit.
+- `str.*` rejects a standard-input record larger than 8 MiB and discards it
+  through its newline or EOF, so a later command can start at the next record.
+- `str.*` and `io.read` read standard input through their own descriptor
+  without read-ahead, so a temporary redirect's bytes are not handed to a later
+  command and a predicate on a pipe leaves unread records for later commands.
+  A redirect that stays open also keeps its unread lines.
+- `fs.less` and `fs.more` read the pager prompt without buffering records that
+  belong to later commands.
+- After `io.mapfile` or line-formatting `fs.cat` fails, later commands can still
+  read the remaining stdin lines without picking up bytes from an old redirect.
+- `io.read` retries interrupted reads, and a failed line continuation fails the
+  command instead of committing the partial value with success.
+- String predicates exit 2 when standard input cannot be read, so status 1
+  only means that no input matched.
+- `str.unescape` requires ASCII hexadecimal digits in JSON and URL escapes, and
+  applies shell quoting rules to backslash escapes, including an unquoted
+  backslash-newline line continuation.
+
 ## [0.3.3] - 2026-11-28
 
 The low-priority correctness sweep: argument, path, and file handling now
