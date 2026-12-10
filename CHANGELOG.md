@@ -24,6 +24,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and listener filters. Output is stable tab-separated
   `PROTO LOCAL REMOTE STATE PID PROCESS` rows with best-effort process
   attribution.
+- `fmt.*` builtins for display formatting: `fmt.pad`, `fmt.truncate`,
+  `fmt.wrap`, `fmt.indent`, `fmt.case`, `fmt.num`, `fmt.bytes`, and
+  `fmt.duration`. Commands take operands or read standard input line by line;
+  text widths use grapheme-aware Unicode display columns, numeric formatting
+  uses exact decimal/integer arithmetic, and byte and duration units are
+  configurable.
 
 ## [0.4.0] - 2026-12-06
 
