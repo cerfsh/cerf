@@ -667,6 +667,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn redirects_are_followed_only_when_enabled() {
+        let directory = tempdir().expect("temporary directory");
+        let target_path = directory.path().join("target.txt");
+        let (sender, _receiver) = tokio::sync::oneshot::channel();
+        let target = serve_once("200 OK", &[], b"target", sender).await;
+        let location = format!("http://{target}/");
+
+        let (sender, _receiver) = tokio::sync::oneshot::channel();
+        let redirect = serve_once("302 Found", &[("location", &location)], b"", sender).await;
+        let mut request = options(redirect, Some(target_path.clone()));
+        request.method = Method::GET;
+        request.body = None;
+        request.include_headers = true;
+        send_request(request).await.expect("request");
+        let contents = std::fs::read_to_string(&target_path).expect("read output");
+        assert!(contents.starts_with("HTTP/1.1 302 Found\n"), "{contents}");
+
+        let followed_path = directory.path().join("followed.txt");
+        let (sender, _receiver) = tokio::sync::oneshot::channel();
+        let redirect = serve_once("302 Found", &[("location", &location)], b"", sender).await;
+        let mut request = options(redirect, Some(followed_path.clone()));
+        request.method = Method::GET;
+        request.body = None;
+        request.include_headers = true;
+        request.follow_redirects = true;
+        send_request(request).await.expect("request");
+        let contents = std::fs::read_to_string(followed_path).expect("read output");
+        assert!(contents.starts_with("HTTP/1.1 200 OK\n"), "{contents}");
+        assert!(contents.ends_with("target"), "{contents}");
+    }
+
+    #[tokio::test]
     async fn failed_response_leaves_destination_untouched() {
         let directory = tempdir().expect("temporary directory");
         let path = directory.path().join("existing.txt");

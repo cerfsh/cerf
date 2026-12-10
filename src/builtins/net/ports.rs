@@ -490,4 +490,18 @@ mod tests {
             "listener on {port} was not found: {rows:?}"
         );
     }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn finds_a_local_udp_socket() {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind socket");
+        let port = socket.local_addr().expect("socket address").port();
+        let parsed = options(&["--proto", "udp", "--port", &port.to_string()]).expect("parse");
+        let rows = collect_ports(&parsed).expect("collect sockets");
+        assert!(
+            rows.iter()
+                .any(|row| row.proto == "udp" && row.local_port == port),
+            "UDP socket on {port} was not found: {rows:?}"
+        );
+    }
 }
