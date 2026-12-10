@@ -42,6 +42,31 @@ fn default_width(state: &ShellState) -> usize {
 }
 
 fn wrap_input(input: &str, width: usize, break_words: bool) -> String {
+    let mut result = String::with_capacity(input.len());
+    let mut first = true;
+    let mut lines = input.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let terminated = lines.peek().is_some();
+        // A terminating newline ends the last line; it does not start a new
+        // one. An empty input is still one empty line.
+        if !terminated && line.is_empty() && !input.is_empty() {
+            break;
+        }
+        if !first {
+            result.push('\n');
+        }
+        first = false;
+        let line = if terminated {
+            line.strip_suffix('\r').unwrap_or(line)
+        } else {
+            line
+        };
+        result.push_str(&wrap_line(line, width, break_words));
+    }
+    result
+}
+
+fn wrap_line(input: &str, width: usize, break_words: bool) -> String {
     let content = input.trim_start_matches(char::is_whitespace);
     let leading = &input[..input.len() - content.len()];
     let content = content.trim_end();
@@ -188,6 +213,18 @@ mod tests {
     fn blank_lines_stay_blank() {
         assert_eq!(wrap_input("", 10, true), "");
         assert_eq!(wrap_input("   ", 10, true), "");
+    }
+
+    #[test]
+    fn multiline_operands_are_wrapped_as_separate_lines() {
+        assert_eq!(
+            wrap_input("the quick\nbrown fox", 10, true),
+            "the quick\nbrown fox"
+        );
+        assert_eq!(wrap_input("a\n\nb", 10, true), "a\n\nb");
+        assert_eq!(wrap_input("a\n", 10, true), "a");
+        assert_eq!(wrap_input("  a\n  b", 10, true), "  a\n  b");
+        assert_eq!(wrap_input("a\r\nb\r\n", 10, true), "a\nb");
     }
 
     #[test]
