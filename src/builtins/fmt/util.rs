@@ -63,11 +63,11 @@ pub fn pad_text(text: &str, width: usize, align: Align, fill: &str) -> Result<St
     let padding = width - used;
     let padding_bytes = padding
         .checked_mul(fill.len())
-        .ok_or_else(|| pad_output_too_large())?;
+        .ok_or_else(pad_output_too_large)?;
     let total_bytes = text
         .len()
         .checked_add(padding_bytes)
-        .ok_or_else(|| pad_output_too_large())?;
+        .ok_or_else(pad_output_too_large)?;
     check_pad_output_size(total_bytes)?;
 
     let (left, right) = match align {
