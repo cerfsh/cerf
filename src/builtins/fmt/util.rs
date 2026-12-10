@@ -21,6 +21,9 @@ pub const MAX_NUM_DECIMALS: usize = 1_000;
 /// Maximum number of digits accepted in one `fmt.num` operand.
 pub const MAX_NUM_DIGITS: usize = 4_096;
 
+/// Maximum number of fraction digits accepted by `fmt.bytes --decimals`.
+pub const MAX_BYTE_DECIMALS: usize = 9;
+
 /// Display width in terminal columns, counting extended grapheme clusters.
 pub fn display_width(text: &str) -> usize {
     text.graphemes(true).map(|grapheme| grapheme.width()).sum()
@@ -93,6 +96,16 @@ pub fn parse_width(value: &str, option: &str) -> Result<usize, FmtError> {
         )));
     }
     Ok(width)
+}
+
+/// True when the token is a signed integer, so `fmt.bytes -1` is treated as
+/// an operand instead of an unknown option.
+pub fn is_integer_like(value: &str) -> bool {
+    let digits = value
+        .strip_prefix('+')
+        .or_else(|| value.strip_prefix('-'))
+        .unwrap_or(value);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// True when the token is a plain signed decimal, so `fmt.num -1.5` is
@@ -174,7 +187,11 @@ mod tests {
     }
 
     #[test]
-    fn signed_decimals_are_recognized_as_operands() {
+    fn signed_tokens_are_recognized_as_operands() {
+        assert!(is_integer_like("-1"));
+        assert!(is_integer_like("+42"));
+        assert!(!is_integer_like("-1.5"));
+        assert!(!is_integer_like("-"));
         assert!(is_decimal_like("-1.5"));
         assert!(is_decimal_like(".5"));
         assert!(is_decimal_like("5."));

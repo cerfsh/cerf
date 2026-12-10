@@ -1,3 +1,4 @@
+pub mod bytes;
 pub mod case;
 pub mod indent;
 pub mod num;
