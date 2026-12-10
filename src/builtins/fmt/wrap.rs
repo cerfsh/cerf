@@ -15,6 +15,11 @@ struct Options {
     break_words: bool,
 }
 
+/// Upper bound for expanded wrapped output from one input record. Repeating a
+/// long indent on many wrapped lines can otherwise amplify a small input
+/// hundreds of times over.
+const MAX_WRAP_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
+
 pub fn runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
     util::report(COMMAND_INFO.name, wrap(args, state))
 }
@@ -29,7 +34,7 @@ fn wrap(args: &[String], state: &ShellState) -> util::Outcome {
         return Err(FmtError::usage("--width must be greater than zero"));
     }
     let break_words = options.break_words;
-    util::map_inputs(&operands, |input| Ok(wrap_input(input, width, break_words)))?;
+    util::map_inputs(&operands, |input| wrap_input(input, width, break_words))?;
     Ok(0)
 }
 
@@ -41,7 +46,7 @@ fn default_width(state: &ShellState) -> usize {
         .unwrap_or(80)
 }
 
-fn wrap_input(input: &str, width: usize, break_words: bool) -> String {
+fn wrap_input(input: &str, width: usize, break_words: bool) -> Result<String, FmtError> {
     let mut result = String::with_capacity(input.len());
     let mut first = true;
     let mut lines = input.split('\n').peekable();
@@ -53,6 +58,7 @@ fn wrap_input(input: &str, width: usize, break_words: bool) -> String {
             break;
         }
         if !first {
+            check_wrap_output_size(result.len(), 1)?;
             result.push('\n');
         }
         first = false;
@@ -61,17 +67,22 @@ fn wrap_input(input: &str, width: usize, break_words: bool) -> String {
         } else {
             line
         };
-        result.push_str(&wrap_line(line, width, break_words));
+        append_wrapped_line(&mut result, line, width, break_words)?;
     }
-    result
+    Ok(result)
 }
 
-fn wrap_line(input: &str, width: usize, break_words: bool) -> String {
+fn append_wrapped_line(
+    output: &mut String,
+    input: &str,
+    width: usize,
+    break_words: bool,
+) -> Result<(), FmtError> {
     let content = input.trim_start_matches(char::is_whitespace);
     let leading = &input[..input.len() - content.len()];
     let content = content.trim_end();
     if content.is_empty() {
-        return String::new();
+        return Ok(());
     }
 
     let indent_width = util::indent_column_width(leading);
@@ -81,7 +92,7 @@ fn wrap_line(input: &str, width: usize, break_words: bool) -> String {
         ("", width)
     };
 
-    let mut lines = Vec::new();
+    let mut first = true;
     let mut current = String::new();
     let mut current_width = 0;
 
@@ -103,7 +114,8 @@ fn wrap_line(input: &str, width: usize, break_words: bool) -> String {
         }
 
         if !current.is_empty() {
-            lines.push(std::mem::take(&mut current));
+            push_wrapped_line(output, &mut first, prefix, &current)?;
+            current.clear();
             current_width = 0;
         }
 
@@ -114,29 +126,54 @@ fn wrap_line(input: &str, width: usize, break_words: bool) -> String {
             let chunks = util::split_width(word, available);
             if let Some((last, rest)) = chunks.split_last() {
                 for chunk in rest {
-                    lines.push((*chunk).to_string());
+                    push_wrapped_line(output, &mut first, prefix, chunk)?;
                 }
                 current.push_str(last);
                 current_width = util::display_width(last);
             }
         } else {
-            lines.push(word.to_string());
+            push_wrapped_line(output, &mut first, prefix, word)?;
         }
     }
 
     if !current.is_empty() {
-        lines.push(current);
+        push_wrapped_line(output, &mut first, prefix, &current)?;
     }
+    Ok(())
+}
 
-    if prefix.is_empty() {
-        lines.join("\n")
-    } else {
-        lines
-            .iter()
-            .map(|line| format!("{}{}", prefix, line))
-            .collect::<Vec<_>>()
-            .join("\n")
+fn push_wrapped_line(
+    output: &mut String,
+    first: &mut bool,
+    prefix: &str,
+    line: &str,
+) -> Result<(), FmtError> {
+    let separator = usize::from(!*first);
+    let additional = separator
+        .checked_add(prefix.len())
+        .and_then(|bytes| bytes.checked_add(line.len()))
+        .ok_or_else(|| FmtError::runtime("wrapped output is too large"))?;
+    check_wrap_output_size(output.len(), additional)?;
+    if !*first {
+        output.push('\n');
     }
+    *first = false;
+    output.push_str(prefix);
+    output.push_str(line);
+    Ok(())
+}
+
+fn check_wrap_output_size(current: usize, additional: usize) -> Result<(), FmtError> {
+    let total = current
+        .checked_add(additional)
+        .ok_or_else(|| FmtError::runtime("wrapped output is too large"))?;
+    if total > MAX_WRAP_OUTPUT_BYTES {
+        return Err(FmtError::runtime(format!(
+            "wrapped output exceeds {} bytes; reduce the width or input size",
+            MAX_WRAP_OUTPUT_BYTES
+        )));
+    }
+    Ok(())
 }
 
 fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), FmtError> {
@@ -179,52 +216,64 @@ mod tests {
         values.iter().map(|value| value.to_string()).collect()
     }
 
+    fn wrapped(input: &str, width: usize, break_words: bool) -> String {
+        wrap_input(input, width, break_words).unwrap()
+    }
+
     #[test]
     fn wraps_at_word_boundaries() {
         assert_eq!(
-            wrap_input("the quick brown fox", 10, true),
+            wrapped("the quick brown fox", 10, true),
             "the quick\nbrown fox"
         );
-        assert_eq!(wrap_input("one two three", 7, true), "one two\nthree");
+        assert_eq!(wrapped("one two three", 7, true), "one two\nthree");
     }
 
     #[test]
     fn long_words_are_broken_by_default() {
-        assert_eq!(wrap_input("abcdefgh", 5, true), "abcde\nfgh");
-        assert_eq!(wrap_input("ab 日本語", 5, true), "ab\n日本\n語");
+        assert_eq!(wrapped("abcdefgh", 5, true), "abcde\nfgh");
+        assert_eq!(wrapped("ab 日本語", 5, true), "ab\n日本\n語");
     }
 
     #[test]
     fn long_words_can_overflow() {
-        assert_eq!(wrap_input("abcdefgh", 5, false), "abcdefgh");
-        assert_eq!(wrap_input("ab abcdefgh", 5, false), "ab\nabcdefgh");
+        assert_eq!(wrapped("abcdefgh", 5, false), "abcdefgh");
+        assert_eq!(wrapped("ab abcdefgh", 5, false), "ab\nabcdefgh");
     }
 
     #[test]
     fn leading_indent_is_preserved_when_it_fits() {
         assert_eq!(
-            wrap_input("  the quick brown fox", 12, true),
+            wrapped("  the quick brown fox", 12, true),
             "  the quick\n  brown fox"
         );
-        assert_eq!(wrap_input("    abcdef", 3, true), "abc\ndef");
+        assert_eq!(wrapped("    abcdef", 3, true), "abc\ndef");
     }
 
     #[test]
     fn blank_lines_stay_blank() {
-        assert_eq!(wrap_input("", 10, true), "");
-        assert_eq!(wrap_input("   ", 10, true), "");
+        assert_eq!(wrapped("", 10, true), "");
+        assert_eq!(wrapped("   ", 10, true), "");
     }
 
     #[test]
     fn multiline_operands_are_wrapped_as_separate_lines() {
         assert_eq!(
-            wrap_input("the quick\nbrown fox", 10, true),
+            wrapped("the quick\nbrown fox", 10, true),
             "the quick\nbrown fox"
         );
-        assert_eq!(wrap_input("a\n\nb", 10, true), "a\n\nb");
-        assert_eq!(wrap_input("a\n", 10, true), "a");
-        assert_eq!(wrap_input("  a\n  b", 10, true), "  a\n  b");
-        assert_eq!(wrap_input("a\r\nb\r\n", 10, true), "a\nb");
+        assert_eq!(wrapped("a\n\nb", 10, true), "a\n\nb");
+        assert_eq!(wrapped("a\n", 10, true), "a");
+        assert_eq!(wrapped("  a\n  b", 10, true), "  a\n  b");
+        assert_eq!(wrapped("a\r\nb\r\n", 10, true), "a\nb");
+    }
+
+    #[test]
+    fn expanded_output_is_bounded() {
+        let mut input = " ".repeat(util::MAX_WIDTH - 1);
+        input.push_str(&"a ".repeat(100));
+        let error = wrap_input(&input, util::MAX_WIDTH, true).unwrap_err();
+        assert_eq!(error.code, 2);
     }
 
     #[test]
