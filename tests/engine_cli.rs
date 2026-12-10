@@ -2234,3 +2234,216 @@ fn string_options_may_follow_operands() {
         assert_eq!(output.status.code(), Some(0), "{script}");
     }
 }
+
+#[test]
+fn format_commands_are_registered() {
+    for name in [
+        "fmt.pad",
+        "fmt.truncate",
+        "fmt.wrap",
+        "fmt.indent",
+        "fmt.case",
+        "fmt.num",
+        "fmt.bytes",
+        "fmt.duration",
+    ] {
+        let output = cerf()
+            .args(["-c", &format!("sys.type {name}")])
+            .output()
+            .expect("run cerf");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("is a shell builtin"),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+#[test]
+fn format_text_commands_use_display_width() {
+    let output = cerf()
+        .args([
+            "-c",
+            "fmt.pad -w 6 日本; fmt.pad -w 7 --align center abc; fmt.truncate -w 5 -e '…' 'hello world'; fmt.truncate -w 5 -e '…' 日本語",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "日本  \n  abc  \nhell…\n日本…\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_wrap_and_indent_process_stdin() {
+    let output = cerf()
+        .args([
+            "-c",
+            "io.printf 'the quick brown fox\\n' | fmt.wrap -w 10\nio.printf 'a\\nb\\n' | fmt.indent -n 2\nio.printf '    a\\n  b\\n' | fmt.indent -n 2 --unindent",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "the quick\nbrown fox\n  a\n  b\n  a\nb\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_wrap_defaults_to_columns() {
+    let output = cerf()
+        .env("COLUMNS", "10")
+        .args(["-c", "fmt.wrap 'the quick brown fox'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "the quick\nbrown fox\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_case_uses_the_shared_style_converter() {
+    let output = cerf()
+        .args([
+            "-c",
+            "fmt.case constant 'Hello World'; fmt.case dot HTTPServer; str.case constant 'Hello World'",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "HELLO_WORLD\nhttp.server\nHELLO_WORLD\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_num_formats_decimals_and_grouping() {
+    let output = cerf()
+        .args([
+            "-c",
+            "fmt.num 1234567.891; fmt.num -d 2 1.005; fmt.num -d 2 -1.005; fmt.num --no-group 1234.5; fmt.num --thousands . --decimal , 1234.5; fmt.num --sign 42",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "1,234,567.891\n1.01\n-1.01\n1234.5\n1.234,5\n+42\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_bytes_scales_units() {
+    let output = cerf()
+        .args([
+            "-c",
+            "fmt.bytes 1536; fmt.bytes --si 1500; fmt.bytes --iec 1536; fmt.bytes --space 1024; fmt.bytes -d 0 1536; fmt.bytes -1",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "1.5K\n1.5kB\n1.5KiB\n1 K\n2K\n-1B\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_duration_formats_units() {
+    let output = cerf()
+        .args([
+            "-c",
+            "fmt.duration 3725; fmt.duration -m 1500; fmt.duration 0.5; fmt.duration --clock 3725; fmt.duration --clock -m 1500; fmt.duration --long 3725; fmt.duration -1",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "1h 2m 5s\n1s 500ms\n500ms\n01:02:05\n00:00:01.500\n1 hour 2 minutes 5 seconds\n-1s\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_commands_honor_redirects_and_pipelines() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("input.txt");
+    let output_path = directory.path().join("output.txt");
+    std::fs::write(&input, "hello\n").expect("write input");
+
+    let script = format!(
+        "fmt.pad -w 8 < '{}' > '{}'",
+        input.display(),
+        output_path.display()
+    );
+    let output = cerf().args(["-c", &script]).output().expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(&output_path).expect("read output"),
+        "hello   \n"
+    );
+
+    let piped = cerf()
+        .args(["-c", "io.printf 'a b c\\n' | fmt.wrap -w 3"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), "a b\nc\n");
+    assert_eq!(piped.status.code(), Some(0));
+}
+
+#[test]
+fn format_signed_operands_are_not_options() {
+    let output = cerf()
+        .args(["-c", "fmt.num -1; fmt.bytes -1; fmt.duration -1"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "-1\n-1B\n-1s\n");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_options_may_follow_operands() {
+    for (script, expected) in [
+        ("fmt.pad x -w 4", "x   \n"),
+        ("fmt.truncate abcdef -w 3", "abc\n"),
+        ("fmt.num 1234 --no-group", "1234\n"),
+        ("fmt.bytes 1536 -d 0", "2K\n"),
+        ("fmt.duration 3725 --clock", "01:02:05\n"),
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{script}"
+        );
+        assert_eq!(output.status.code(), Some(0), "{script}");
+    }
+}
+
+#[test]
+fn format_commands_report_usage_errors() {
+    for script in [
+        "fmt.pad abc",
+        "fmt.pad -w 3 --align up x",
+        "fmt.truncate -w 3 --bogus x",
+        "fmt.wrap -w 0 x",
+        "fmt.indent -n -1 x",
+        "fmt.case shout x",
+        "fmt.num 1e6",
+        "fmt.bytes 1.5",
+        "fmt.duration 1.2.3",
+        "fmt.bytes --si --iec 1",
+        "fmt.duration --clock --long 1",
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(output.status.code(), Some(2), "{script}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cerf: fmt."), "{script}: {stderr}");
+    }
+}
