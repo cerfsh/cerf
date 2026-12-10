@@ -2452,6 +2452,18 @@ fn format_table_header_rule_without_borders() {
 }
 
 #[test]
+fn format_table_reads_redirected_stdin() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("table.tsv");
+    std::fs::write(&input, "a\tbb\nccc\td\n").expect("write input");
+
+    let script = format!("fmt.table < '{}'", input.display());
+    let output = cerf().args(["-c", &script]).output().expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a    bb\nccc  d\n");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
 fn format_commands_honor_redirects_and_pipelines() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let input = directory.path().join("input.txt");
