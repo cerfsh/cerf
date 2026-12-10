@@ -5,6 +5,7 @@ pub mod fetch;
 pub mod http;
 pub mod ip;
 pub mod listen;
+pub mod output;
 pub mod runtime;
 pub mod socket;
 pub mod stream;

@@ -1,11 +1,9 @@
-use crate::builtins::net::{client, runtime};
+use crate::builtins::net::output::OutputError;
+use crate::builtins::net::{client, output, runtime};
 use crate::engine::path::expand_home;
 use crate::engine::{ExecutionResult, ShellState};
-use reqwest::Response;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
-use tokio::io::{AsyncWrite, AsyncWriteExt};
 use url::Url;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -21,27 +19,6 @@ pub const COMMAND_INFO: crate::builtins::registry::CommandInfo =
 struct FetchOptions {
     url: Url,
     output: Option<PathBuf>,
-}
-
-enum FetchError {
-    BrokenPipe,
-    Message(String),
-}
-
-impl FetchError {
-    fn message(message: impl Into<String>) -> Self {
-        Self::Message(message.into())
-    }
-}
-
-impl From<io::Error> for FetchError {
-    fn from(error: io::Error) -> Self {
-        if error.kind() == io::ErrorKind::BrokenPipe {
-            Self::BrokenPipe
-        } else {
-            Self::Message(error.to_string())
-        }
-    }
 }
 
 fn parse_args(args: &[String]) -> Result<FetchOptions, String> {
@@ -113,129 +90,43 @@ fn run_fetch(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32)
 
     match result {
         Ok(()) => (ExecutionResult::KeepRunning, 0),
-        Err(FetchError::BrokenPipe) => (ExecutionResult::KeepRunning, 0),
-        Err(FetchError::Message(message)) => {
+        Err(OutputError::BrokenPipe) => (ExecutionResult::KeepRunning, 0),
+        Err(OutputError::Message(message)) => {
             eprintln!("net.fetch: {}", message);
             (ExecutionResult::KeepRunning, 1)
         }
     }
 }
 
-async fn fetch(options: FetchOptions) -> Result<(), FetchError> {
-    let client = client::client().map_err(FetchError::Message)?;
+async fn fetch(options: FetchOptions) -> Result<(), OutputError> {
+    let client = client::client().map_err(OutputError::Message)?;
     let mut response = tokio::time::timeout(REQUEST_TIMEOUT, client.get(options.url).send())
         .await
         .map_err(|_| {
-            FetchError::message(format!(
+            OutputError::message(format!(
                 "request timed out after {} seconds",
                 REQUEST_TIMEOUT.as_secs()
             ))
         })?
-        .map_err(|error| FetchError::message(format!("request failed: {}", error.without_url())))?;
+        .map_err(|error| {
+            OutputError::message(format!("request failed: {}", error.without_url()))
+        })?;
 
     if !response.status().is_success() {
-        return Err(FetchError::message(format!(
+        return Err(OutputError::message(format!(
             "request failed with status {}",
             response.status()
         )));
     }
 
-    match options.output {
-        Some(path) if path.as_os_str() != "-" => write_file(&mut response, &path).await,
-        _ => {
-            let mut stdout = tokio::io::stdout();
-            copy_response(&mut response, &mut stdout).await?;
-            stdout.flush().await?;
-            Ok(())
-        }
-    }
-}
-
-async fn write_file(response: &mut Response, path: &Path) -> Result<(), FetchError> {
-    // Renaming a temporary file over a device, FIFO, or symlink would replace
-    // the node instead of writing through it. Stream directly in that case.
-    if is_special_destination(path) {
-        return write_file_direct(response, path).await;
-    }
-
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let temporary = tempfile::NamedTempFile::new_in(parent).map_err(|error| {
-        FetchError::message(format!(
-            "cannot create temporary file in {}: {}",
-            parent.display(),
-            error
-        ))
-    })?;
-    let file = temporary.reopen().map_err(|error| {
-        FetchError::message(format!("cannot open temporary output file: {}", error))
-    })?;
-    let mut file = tokio::fs::File::from_std(file);
-
-    copy_response(response, &mut file).await?;
-    file.flush().await?;
-    file.sync_all().await?;
-    drop(file);
-
-    temporary.persist(path).map_err(|error| {
-        FetchError::message(format!(
-            "cannot replace {}: {}",
-            path.display(),
-            error.error
-        ))
-    })?;
-    Ok(())
-}
-
-/// True for destinations that must not be replaced by a rename: symlinks,
-/// character/block devices, FIFOs, sockets, and other non-regular entries.
-fn is_special_destination(path: &Path) -> bool {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata.file_type().is_symlink() || !metadata.file_type().is_file(),
-        Err(_) => false,
-    }
-}
-
-async fn write_file_direct(response: &mut Response, path: &Path) -> Result<(), FetchError> {
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)
-        .await
-        .map_err(|error| {
-            FetchError::message(format!("cannot open {}: {}", path.display(), error))
-        })?;
-
-    copy_response(response, &mut file).await?;
-    file.flush().await?;
-    Ok(())
-}
-
-async fn copy_response<W: AsyncWrite + Unpin>(
-    response: &mut Response,
-    writer: &mut W,
-) -> Result<(), FetchError> {
-    loop {
-        let chunk = match tokio::time::timeout(REQUEST_TIMEOUT, response.chunk()).await {
-            Ok(chunk) => chunk.map_err(|error| {
-                FetchError::message(format!("could not read response: {}", error.without_url()))
-            })?,
-            Err(_) => {
-                return Err(FetchError::message(format!(
-                    "response timed out after {} seconds",
-                    REQUEST_TIMEOUT.as_secs()
-                )));
-            }
-        };
-        let Some(chunk) = chunk else {
-            break;
-        };
-        writer.write_all(&chunk).await?;
-    }
-    Ok(())
+    output::write_response(
+        &mut response,
+        options.output.as_deref(),
+        b"",
+        true,
+        REQUEST_TIMEOUT,
+    )
+    .await
 }
 
 #[cfg(test)]
