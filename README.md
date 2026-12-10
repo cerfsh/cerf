@@ -147,6 +147,11 @@ fmt.pad -w 12 --align left name      # name
 fmt.pad -w 12 --align right 42       #           42
 fmt.truncate -w 8 -e '…' 'a long value'
 
+# Align tabular data into columns
+net.ports --proto tcp | fmt.table    # tab-separated columns
+fmt.table --sep ',' --align l,r,r < data.csv
+fmt.table --ws --header --border < columns.txt
+
 # Wrap paragraphs and indent or unindent blocks
 fmt.wrap -w 72 < notes.txt
 fmt.indent -n 4 < script.txt
@@ -165,7 +170,7 @@ fmt.duration 3725                    # 1h 2m 5s
 fmt.duration --clock 3725            # 01:02:05
 ```
 
-`fmt.wrap` uses `COLUMNS` when available and otherwise defaults to 80 columns. `fmt.num` groups thousands by default and accepts plain decimal input, not exponent notation; use `--no-group` for raw decimal output. `fmt.bytes` defaults to base 1024 with short suffixes and offers `--si` and `--iec` alternatives. Formatting commands exit 0 on success and 2 for usage, parse, read, or write errors.
+`fmt.wrap` uses `COLUMNS` when available and otherwise defaults to 80 columns. `fmt.num` groups thousands by default and accepts plain decimal input, not exponent notation; use `--no-group` for raw decimal output. `fmt.bytes` defaults to base 1024 with short suffixes and offers `--si` and `--iec` alternatives. `fmt.table` splits rows on a tab by default, or on `--sep`/`--ws`; separators decode `\t`, `\n`, `\r`, `\\`, and `\xNN`, so `--sep "\t"` works. It supports `--align l,r,c,auto`, `--trim`, `--gap`, `--header`, and optional Unicode or `--ascii` borders. `fmt.table` buffers its input to measure columns before writing. Formatting commands exit 0 on success and 2 for usage, parse, read, or write errors.
 
 ## Scripting Best Practices
 

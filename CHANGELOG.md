@@ -30,6 +30,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   text widths use grapheme-aware Unicode display columns, numeric formatting
   uses exact decimal/integer arithmetic, and byte and duration units are
   configurable.
+- `fmt.table` aligns tabular input into columns. It splits on tabs by default
+  or on a custom separator or whitespace, supports per-column left, right,
+  center, and automatic numeric alignment, trims cells, draws header rules,
+  and renders optional Unicode or ASCII borders. Input is buffered to measure
+  columns before writing.
 
 ## [0.4.0] - 2026-12-06
 
