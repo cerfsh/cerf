@@ -135,6 +135,7 @@ fn all_network_commands_are_registered() {
         "net.wfp",
         "net.http",
         "net.listen",
+        "net.ports",
         "net.whoami",
         "net.ip",
         "net.dns",
@@ -223,6 +224,33 @@ fn net_req_sends_a_body_through_the_isolated_builtin() {
     assert!(lower.contains("content-type: application/x-www-form-urlencoded"));
     assert!(request.ends_with("a=1"), "request was {request:?}");
     server.join().expect("join test server");
+}
+
+#[test]
+fn net_ports_lists_a_local_listener() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind listener");
+    let port = listener.local_addr().expect("listener address").port();
+
+    let output = cerf()
+        .args([
+            "-c",
+            &format!("net.ports --proto tcp --port {port} --listen --no-header"),
+        ])
+        .output()
+        .expect("run cerf");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let prefix = format!("tcp\t127.0.0.1:{port}\t-\tLISTEN\t");
+    assert!(
+        stdout.lines().any(|line| line.starts_with(&prefix)),
+        "stdout was {stdout:?}"
+    );
 }
 
 #[test]

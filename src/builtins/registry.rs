@@ -68,6 +68,7 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::net::http::COMMAND_INFO,
     builtins::net::ip::COMMAND_INFO,
     builtins::net::listen::COMMAND_INFO,
+    builtins::net::ports::COMMAND_INFO,
     builtins::net::req::COMMAND_INFO,
     builtins::net::socket::COMMAND_INFO,
     builtins::net::tunnel::COMMAND_INFO,
@@ -104,6 +105,7 @@ pub fn is_process_isolated(name: &str) -> bool {
             | "net.wfp"
             | "net.http"
             | "net.listen"
+            | "net.ports"
             | "net.whoami"
             | "net.ip"
             | "net.dns"
