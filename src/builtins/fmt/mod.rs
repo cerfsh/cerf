@@ -1,3 +1,4 @@
+pub mod case;
 pub mod indent;
 pub mod pad;
 pub mod truncate;

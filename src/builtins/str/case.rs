@@ -5,7 +5,7 @@ use crate::engine::state::{ExecutionResult, ShellState};
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "str.case",
     description: "Convert strings between letter cases.",
-    usage: "str.case STYLE [STRING...]\n\nConvert each input to STYLE, one of: lower, upper, title, snake,\nkebab, camel, or pascal. With no STRING, read standard input line by\nline.",
+    usage: "str.case STYLE [STRING...]\n\nConvert each input to STYLE, one of: lower, upper, title, snake,\nkebab, camel, pascal, constant, or dot. With no STRING, read standard\ninput line by line.",
     run: runner,
 };
 
@@ -18,6 +18,8 @@ enum Style {
     Kebab,
     Camel,
     Pascal,
+    Constant,
+    Dot,
 }
 
 impl Style {
@@ -30,6 +32,8 @@ impl Style {
             "kebab" => Ok(Self::Kebab),
             "camel" => Ok(Self::Camel),
             "pascal" => Ok(Self::Pascal),
+            "constant" => Ok(Self::Constant),
+            "dot" => Ok(Self::Dot),
             _ => Err(StrError::usage(format!("unknown style: {}", value))),
         }
     }
@@ -39,7 +43,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     util::report(COMMAND_INFO.name, convert_args(args))
 }
 
-fn convert_args(args: &[String]) -> util::Outcome {
+pub(crate) fn convert_args(args: &[String]) -> util::Outcome {
     let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;
@@ -85,6 +89,8 @@ fn convert(input: &str, style: Style) -> String {
             .iter()
             .map(|word| capitalize(word))
             .collect::<String>(),
+        Style::Constant => join_words(input, "_").to_uppercase(),
+        Style::Dot => join_words(input, "."),
     }
 }
 
@@ -192,6 +198,12 @@ mod tests {
     }
 
     #[test]
+    fn constant_and_dot_join_words() {
+        assert_eq!(convert("Hello World", Style::Constant), "HELLO_WORLD");
+        assert_eq!(convert("HTTPServer", Style::Dot), "http.server");
+    }
+
+    #[test]
     fn title_preserves_separators() {
         assert_eq!(convert("hello-world", Style::Title), "Hello-World");
         assert_eq!(convert("hELLO wORLD", Style::Title), "Hello World");
@@ -207,6 +219,8 @@ mod tests {
             Style::Kebab,
             Style::Camel,
             Style::Pascal,
+            Style::Constant,
+            Style::Dot,
         ] {
             assert_eq!(convert("", style), "");
         }
