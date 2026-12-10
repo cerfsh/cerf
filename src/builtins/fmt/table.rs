@@ -311,28 +311,77 @@ fn estimate_output_bytes(
     options: &Options,
 ) -> Option<usize> {
     let columns = widths.len();
-    let row_width = if options.border {
-        widths
-            .iter()
-            .try_fold(0usize, |sum, width| sum.checked_add(*width))?
-            .checked_add(columns.checked_mul(3)?)?
-            .checked_add(1)?
-    } else {
-        let gap = options.gap.unwrap_or(DEFAULT_GAP);
-        widths
-            .iter()
-            .try_fold(0usize, |sum, width| sum.checked_add(*width))?
-            .checked_add(gap.checked_mul(columns.saturating_sub(1))?)?
-    };
-
     let mut lines = rows.len();
     if options.border {
         lines = lines.checked_add(2)?;
     }
-    if options.header && rows.len() > 1 {
+    let header_rule = options.header && rows.len() > 1;
+    if header_rule {
         lines = lines.checked_add(1)?;
     }
-    row_width.checked_mul(lines)
+
+    let style = if options.ascii {
+        BorderStyle::Ascii
+    } else {
+        BorderStyle::Unicode
+    };
+    let horizontal = border_horizontal(style).len_utf8();
+    let vertical = border_vertical(style).len_utf8();
+
+    // Every rendered line is followed by a newline.
+    let mut total = lines;
+
+    if options.border {
+        let (left, middle, right) = border_edges(style, RulePart::Top);
+        let mut rule_bytes = left
+            .len_utf8()
+            .checked_add(right.len_utf8())?
+            .checked_add(middle.len_utf8().checked_mul(columns.saturating_sub(1))?)?;
+        for width in widths {
+            rule_bytes = rule_bytes.checked_add(width.checked_add(2)?.checked_mul(horizontal)?)?;
+        }
+        let rule_count = 2 + usize::from(header_rule);
+        total = total.checked_add(rule_bytes.checked_mul(rule_count)?)?;
+
+        for row in rows {
+            let mut line_bytes = vertical.checked_mul(columns.checked_add(1)?)?;
+            line_bytes = line_bytes.checked_add(columns.checked_mul(2)?)?;
+            for (index, width) in widths.iter().enumerate() {
+                let cell = row.get(index).map(String::as_str).unwrap_or("");
+                line_bytes = line_bytes
+                    .checked_add(cell.len())?
+                    .checked_add(width.saturating_sub(util::display_width(cell)))?;
+            }
+            total = total.checked_add(line_bytes)?;
+        }
+    } else {
+        let gap = options.gap.unwrap_or(DEFAULT_GAP);
+        for row in rows {
+            let display_len = row
+                .iter()
+                .rposition(|cell| !cell.is_empty())
+                .map_or(1, |index| index + 1)
+                .min(columns);
+            let mut line_bytes = gap.checked_mul(display_len.saturating_sub(1))?;
+            for (index, width) in widths.iter().enumerate().take(display_len) {
+                let cell = row.get(index).map(String::as_str).unwrap_or("");
+                line_bytes = line_bytes
+                    .checked_add(cell.len())?
+                    .checked_add(width.saturating_sub(util::display_width(cell)))?;
+            }
+            total = total.checked_add(line_bytes)?;
+        }
+
+        if header_rule {
+            let mut rule_bytes = gap.checked_mul(columns.saturating_sub(1))?;
+            for width in widths {
+                rule_bytes = rule_bytes.checked_add(horizontal.checked_mul(*width)?)?;
+            }
+            total = total.checked_add(rule_bytes)?;
+        }
+    }
+
+    Some(total)
 }
 
 fn check_output_size(
@@ -758,13 +807,23 @@ mod tests {
         let widths = [3, 2];
 
         let (mut options, _) = parse_options(&args(&[])).unwrap();
-        assert_eq!(estimate_output_bytes(&rows, &widths, &options), Some(14));
+        assert_eq!(estimate_output_bytes(&rows, &widths, &options), Some(16));
 
         options.border = true;
-        assert_eq!(estimate_output_bytes(&rows, &widths, &options), Some(48));
+        assert_eq!(estimate_output_bytes(&rows, &widths, &options), Some(112));
 
         options.header = true;
-        assert_eq!(estimate_output_bytes(&rows, &widths, &options), Some(60));
+        assert_eq!(estimate_output_bytes(&rows, &widths, &options), Some(149));
+    }
+
+    #[test]
+    fn output_size_estimation_counts_utf8_bytes() {
+        let rows = vec![row(&["日"])];
+        let (options, _) = parse_options(&args(&[])).unwrap();
+        assert_eq!(estimate_output_bytes(&rows, &[2], &options), Some(4));
+
+        let (options, _) = parse_options(&args(&["--border", "--ascii"])).unwrap();
+        assert_eq!(estimate_output_bytes(&rows, &[2], &options), Some(22));
     }
 
     #[test]
