@@ -16,6 +16,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `net.req`, a full HTTP client with custom methods, repeatable request
+  headers, text/file/stdin bodies, redirects, total and connect timeouts, TLS
+  verification control, basic authentication, atomic file output, response
+  headers and status output, and `--fail` for HTTP error statuses.
+- `net.ports` lists TCP and UDP sockets with protocol, port, address-family,
+  and listener filters. Output is stable tab-separated
+  `PROTO LOCAL REMOTE STATE PID PROCESS` rows with best-effort process
+  attribution.
 - `str.*` builtins for string work: `str.search`, `str.match`, `str.replace`,
   `str.slice`, `str.split`, `str.join`, `str.trim`, `str.case`, `str.escape`,
   `str.unescape`, `str.len`, `str.starts`, `str.ends`, `str.contains`, and

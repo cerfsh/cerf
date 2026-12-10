@@ -70,6 +70,17 @@ The `net.*` builtins are available for local and scripted networking. Commands t
 net.fetch https://example.com/data.json
 net.fetch https://example.com/archive.tar --output archive.tar
 
+# Full HTTP requests: methods, headers, bodies, and response metadata
+net.req -X POST -H 'Content-Type: application/json' -d '{"ok":true}' https://api.example.com/items
+net.req -i https://example.com/
+net.req -I https://example.com/
+net.req --status https://example.com/
+net.req --data-file payload.bin -X PUT https://example.com/upload
+
+# List listening TCP sockets with process attribution
+net.ports --proto tcp --listen
+net.ports --port 8000 --no-header
+
 # Wait for a service to accept TCP connections
 net.wfp 127.0.0.1 5432 --timeout 30
 
@@ -100,7 +111,9 @@ net.dns example.com --type MX
 net.dns 192.0.2.1 --server 1.1.1.1
 ```
 
-`net.fetch` supports HTTP and HTTPS GET requests only. It streams binary response bodies without modification, rejects non-2xx responses, and writes file output through a temporary file before replacing the destination. `net.ip` and `net.whoami` disclose the caller's address to `api64.ipify.org` (or `api.ipify.org` and `api6.ipify.org` when selecting a family).
+`net.fetch` supports HTTP and HTTPS GET requests only. It streams binary response bodies without modification, rejects non-2xx responses, and writes file output through a temporary file before replacing the destination. Use `net.req` for other methods, request headers and bodies, redirects, timeouts, basic authentication, and response status or header output. `net.req` streams bodies by default, exits 0 for any received HTTP response unless `--fail` is used, prints the status line and headers with `-i`, sends `HEAD` with `-I`, and prints only the numeric status with `--status`. `net.ip` and `net.whoami` disclose the caller's address to `api64.ipify.org` (or `api.ipify.org` and `api6.ipify.org` when selecting a family).
+
+`net.ports` lists TCP and UDP sockets as stable tab-separated `PROTO`, `LOCAL`, `REMOTE`, `STATE`, `PID`, and `PROCESS` columns; use `--no-header` when piping the output. Process attribution is best-effort and may be unavailable for sockets owned by other users without elevated privileges. On macOS the socket list comes from open file descriptors, so kernel-only states such as `TIME_WAIT` may not appear.
 
 `net.http`, `net.listen`, and `net.tunnel` do not provide authentication or TLS. Keep their default loopback binding unless the exposed data and network are trusted. TCP listeners handle one client at a time to keep raw output unambiguous. TCP data is copied as raw bytes; UDP standard input and output use newline-delimited datagrams, and `net.socket --idle-timeout` applies only to UDP. A TCP socket shuts down its write half when stdin reaches EOF and continues reading the response until the peer closes.
 
