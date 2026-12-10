@@ -396,9 +396,9 @@ fn write_table(
     }
     for (index, row) in rows.iter().enumerate() {
         let line = if options.border {
-            border_row(style, row, widths, aligns)
+            border_row(style, row, widths, aligns)?
         } else {
-            plain_row(row, widths, aligns, gap)
+            plain_row(row, widths, aligns, gap)?
         };
         sink.line(&line)?;
         if options.header && index == 0 && rows.len() > 1 {
@@ -431,21 +431,31 @@ fn border_rule(style: BorderStyle, widths: &[usize], part: RulePart) -> String {
     line
 }
 
-fn border_row(style: BorderStyle, row: &[String], widths: &[usize], aligns: &[Align]) -> String {
+fn border_row(
+    style: BorderStyle,
+    row: &[String],
+    widths: &[usize],
+    aligns: &[Align],
+) -> Result<String, FmtError> {
     let vertical = border_vertical(style);
     let mut line = String::new();
     line.push(vertical);
     for (index, width) in widths.iter().enumerate() {
         let cell = row.get(index).map(String::as_str).unwrap_or("");
         line.push(' ');
-        line.push_str(&util::pad_text(cell, *width, aligns[index], " "));
+        line.push_str(&util::pad_text(cell, *width, aligns[index], " ")?);
         line.push(' ');
         line.push(vertical);
     }
-    line
+    Ok(line)
 }
 
-fn plain_row(row: &[String], widths: &[usize], aligns: &[Align], gap: usize) -> String {
+fn plain_row(
+    row: &[String],
+    widths: &[usize],
+    aligns: &[Align],
+    gap: usize,
+) -> Result<String, FmtError> {
     let display_len = row
         .iter()
         .rposition(|cell| !cell.is_empty())
@@ -464,10 +474,10 @@ fn plain_row(row: &[String], widths: &[usize], aligns: &[Align], gap: usize) -> 
             );
             line.push_str(cell);
         } else {
-            line.push_str(&util::pad_text(cell, widths[index], aligns[index], " "));
+            line.push_str(&util::pad_text(cell, widths[index], aligns[index], " ")?);
         }
     }
-    line
+    Ok(line)
 }
 
 fn plain_rule(style: BorderStyle, widths: &[usize], gap: usize) -> String {
@@ -664,12 +674,15 @@ mod tests {
         let widths = [5, 3];
         let aligns = [Align::Left, Align::Left];
         assert_eq!(
-            plain_row(&row(&["a", "b"]), &widths, &aligns, 2),
+            plain_row(&row(&["a", "b"]), &widths, &aligns, 2).unwrap(),
             "a      b"
         );
-        assert_eq!(plain_row(&row(&["a", ""]), &widths, &aligns, 2), "a");
         assert_eq!(
-            plain_row(&row(&["a", "", "c"]), &[1, 1, 1], &[Align::Left; 3], 2),
+            plain_row(&row(&["a", ""]), &widths, &aligns, 2).unwrap(),
+            "a"
+        );
+        assert_eq!(
+            plain_row(&row(&["a", "", "c"]), &[1, 1, 1], &[Align::Left; 3], 2).unwrap(),
             "a     c"
         );
     }
@@ -679,7 +692,7 @@ mod tests {
         let widths = [5, 3];
         let aligns = [Align::Left, Align::Right];
         assert_eq!(
-            plain_row(&row(&["a", "b"]), &widths, &aligns, 2),
+            plain_row(&row(&["a", "b"]), &widths, &aligns, 2).unwrap(),
             "a        b"
         );
     }
@@ -689,7 +702,7 @@ mod tests {
         let widths = [3, 2];
         let aligns = [Align::Left; 2];
         assert_eq!(
-            border_row(BorderStyle::Unicode, &row(&["a", "bb"]), &widths, &aligns),
+            border_row(BorderStyle::Unicode, &row(&["a", "bb"]), &widths, &aligns).unwrap(),
             "│ a   │ bb │"
         );
         assert_eq!(
@@ -701,7 +714,7 @@ mod tests {
             "+-----+----+"
         );
         assert_eq!(
-            border_row(BorderStyle::Ascii, &row(&["日本", "x"]), &[4, 2], &aligns),
+            border_row(BorderStyle::Ascii, &row(&["日本", "x"]), &[4, 2], &aligns).unwrap(),
             "| 日本 | x  |"
         );
     }

@@ -15,6 +15,10 @@ pub const MAX_WIDTH: usize = 1_000_000;
 /// Upper bound for `fmt.indent --size`.
 pub const MAX_INDENT: usize = 1_000_000;
 
+/// Upper bound for one `fmt.pad` result, covering the input text plus every
+/// repeated fill cluster. A one-column fill can still contain many bytes.
+pub const MAX_PAD_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
+
 /// Maximum number of fraction digits accepted by `fmt.num --decimals`.
 pub const MAX_NUM_DECIMALS: usize = 1_000;
 
@@ -49,19 +53,29 @@ pub fn display_width(text: &str) -> usize {
 }
 
 /// Pad text with `fill` until it occupies `width` display columns.
-pub fn pad_text(text: &str, width: usize, align: Align, fill: &str) -> String {
+pub fn pad_text(text: &str, width: usize, align: Align, fill: &str) -> Result<String, FmtError> {
     let used = display_width(text);
     if used >= width {
-        return text.to_string();
+        check_pad_output_size(text.len())?;
+        return Ok(text.to_string());
     }
 
     let padding = width - used;
+    let padding_bytes = padding
+        .checked_mul(fill.len())
+        .ok_or_else(|| pad_output_too_large())?;
+    let total_bytes = text
+        .len()
+        .checked_add(padding_bytes)
+        .ok_or_else(|| pad_output_too_large())?;
+    check_pad_output_size(total_bytes)?;
+
     let (left, right) = match align {
         Align::Left => (0, padding),
         Align::Right => (padding, 0),
         Align::Center => (padding / 2, padding - padding / 2),
     };
-    let mut result = String::with_capacity(text.len() + padding * fill.len());
+    let mut result = String::with_capacity(total_bytes);
     for _ in 0..left {
         result.push_str(fill);
     }
@@ -69,7 +83,22 @@ pub fn pad_text(text: &str, width: usize, align: Align, fill: &str) -> String {
     for _ in 0..right {
         result.push_str(fill);
     }
-    result
+    Ok(result)
+}
+
+fn check_pad_output_size(bytes: usize) -> Result<(), FmtError> {
+    if bytes > MAX_PAD_OUTPUT_BYTES {
+        Err(pad_output_too_large())
+    } else {
+        Ok(())
+    }
+}
+
+fn pad_output_too_large() -> FmtError {
+    FmtError::usage(format!(
+        "padded output exceeds {} bytes",
+        MAX_PAD_OUTPUT_BYTES
+    ))
 }
 
 /// Return the longest prefix that fits in `max_width` columns without

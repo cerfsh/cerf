@@ -27,7 +27,7 @@ fn pad(args: &[String]) -> util::Outcome {
         return Err(FmtError::usage("missing -w/--width"));
     };
     util::map_inputs(&operands, |input| {
-        Ok(util::pad_text(input, width, options.align, &options.fill))
+        util::pad_text(input, width, options.align, &options.fill)
     })?;
     Ok(0)
 }
@@ -102,25 +102,53 @@ mod tests {
 
     #[test]
     fn padding_uses_display_width() {
-        assert_eq!(util::pad_text("abc", 6, Align::Left, " "), "abc   ");
-        assert_eq!(util::pad_text("日本", 6, Align::Left, " "), "日本  ");
         assert_eq!(
-            util::pad_text("e\u{301}", 3, Align::Left, " "),
+            util::pad_text("abc", 6, Align::Left, " ").unwrap(),
+            "abc   "
+        );
+        assert_eq!(
+            util::pad_text("日本", 6, Align::Left, " ").unwrap(),
+            "日本  "
+        );
+        assert_eq!(
+            util::pad_text("e\u{301}", 3, Align::Left, " ").unwrap(),
             "e\u{301}  "
         );
     }
 
     #[test]
     fn alignment_places_padding_on_the_requested_side() {
-        assert_eq!(util::pad_text("abc", 6, Align::Right, " "), "   abc");
-        assert_eq!(util::pad_text("abc", 7, Align::Center, " "), "  abc  ");
-        assert_eq!(util::pad_text("abc", 6, Align::Center, " "), " abc  ");
+        assert_eq!(
+            util::pad_text("abc", 6, Align::Right, " ").unwrap(),
+            "   abc"
+        );
+        assert_eq!(
+            util::pad_text("abc", 7, Align::Center, " ").unwrap(),
+            "  abc  "
+        );
+        assert_eq!(
+            util::pad_text("abc", 6, Align::Center, " ").unwrap(),
+            " abc  "
+        );
     }
 
     #[test]
     fn wide_inputs_are_not_truncated() {
-        assert_eq!(util::pad_text("abcdef", 3, Align::Left, " "), "abcdef");
-        assert_eq!(util::pad_text("日本", 3, Align::Left, " "), "日本");
+        assert_eq!(
+            util::pad_text("abcdef", 3, Align::Left, " ").unwrap(),
+            "abcdef"
+        );
+        assert_eq!(util::pad_text("日本", 3, Align::Left, " ").unwrap(), "日本");
+    }
+
+    #[test]
+    fn oversized_padded_output_is_rejected_before_formatting() {
+        let fill = format!("a{}", "\u{301}".repeat(100));
+        let error = util::pad_text("x", util::MAX_WIDTH, Align::Left, &fill).unwrap_err();
+        assert_eq!(error.code, 2);
+
+        let error = util::pad_text("x", usize::MAX, Align::Left, "é").unwrap_err();
+        assert_eq!(error.code, 2);
     }
 
     #[test]
