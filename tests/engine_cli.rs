@@ -2246,6 +2246,7 @@ fn format_commands_are_registered() {
         "fmt.num",
         "fmt.bytes",
         "fmt.duration",
+        "fmt.table",
     ] {
         let output = cerf()
             .args(["-c", &format!("sys.type {name}")])
@@ -2371,6 +2372,86 @@ fn format_duration_formats_units() {
 }
 
 #[test]
+fn format_table_aligns_tab_separated_columns() {
+    let output = cerf()
+        .args([
+            "-c",
+            "io.printf 'NAME\\tAGE\\nAlice\\t9\\nBob\\t10\\n' | fmt.table\nio.printf 'NAME\\tAGE\\nAlice\\t9\\nBob\\t10\\n' | fmt.table --sep \"\\t\"\nio.printf '日本\\tx\\nab\\tlong\\n' | fmt.table",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "NAME   AGE\nAlice  9\nBob    10\nNAME   AGE\nAlice  9\nBob    10\n日本  x\nab    long\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_table_supports_separators_alignment_and_headers() {
+    let output = cerf()
+        .args([
+            "-c",
+            "io.printf 'name,size\\na,2\\nbbb,10\\n' | fmt.table --sep , --header --align l,auto",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "name  size\n────  ────\na        2\nbbb     10\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_table_supports_whitespace_gaps_and_trimming() {
+    let output = cerf()
+        .args([
+            "-c",
+            "io.printf '  a   bb \\n ccc  d  \\n' | fmt.table --ws --gap 1\nio.printf ' a , b \\nc , dd\\n' | fmt.table --sep , --trim --align l,r",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "a   bb\nccc d\na   b\nc  dd\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_table_draws_unicode_and_ascii_borders() {
+    let output = cerf()
+        .args([
+            "-c",
+            "io.printf 'a\\tbb\\nccc\\td\\n' | fmt.table --border --header\nio.printf 'a\\tbb\\nccc\\td\\n' | fmt.table --border --ascii",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "┌─────┬────┐\n│ a   │ bb │\n├─────┼────┤\n│ ccc │ d  │\n└─────┴────┘\n+-----+----+\n| a   | bb |\n| ccc | d  |\n+-----+----+\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn format_table_header_rule_without_borders() {
+    let output = cerf()
+        .args([
+            "-c",
+            "io.printf 'NAME\\tAGE\\nAlice\\t9\\nBob\\t10\\n' | fmt.table --header --ascii",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "NAME   AGE\n-----  ---\nAlice  9\nBob    10\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
 fn format_commands_honor_redirects_and_pipelines() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let input = directory.path().join("input.txt");
@@ -2415,6 +2496,10 @@ fn format_options_may_follow_operands() {
         ("fmt.num 1234 --no-group", "1234\n"),
         ("fmt.bytes 1536 -d 0", "2K\n"),
         ("fmt.duration 3725 --clock", "01:02:05\n"),
+        (
+            "fmt.table 'a,b' 'ccc,dd' --sep , --align l,r",
+            "a     b\nccc  dd\n",
+        ),
     ] {
         let output = cerf().args(["-c", script]).output().expect("run cerf");
         assert_eq!(
@@ -2440,6 +2525,12 @@ fn format_commands_report_usage_errors() {
         "fmt.duration 1.2.3",
         "fmt.bytes --si --iec 1",
         "fmt.duration --clock --long 1",
+        "fmt.table --sep ''",
+        "fmt.table --sep '\\q'",
+        "fmt.table --sep '\\xGG'",
+        "fmt.table --sep , --ws",
+        "fmt.table --border --gap 1",
+        "fmt.table --align up",
     ] {
         let output = cerf().args(["-c", script]).output().expect("run cerf");
         assert_eq!(output.status.code(), Some(2), "{script}");
