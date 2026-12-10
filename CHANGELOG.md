@@ -24,6 +24,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and listener filters. Output is stable tab-separated
   `PROTO LOCAL REMOTE STATE PID PROCESS` rows with best-effort process
   attribution.
+
+## [0.4.0] - 2026-12-06
+
+The `str.*` release: string manipulation and predicates, plus line-oriented
+standard-input handling that no longer swallows records belonging to later
+commands.
+
+### Added
+
 - `str.*` builtins for string work: `str.search`, `str.match`, `str.replace`,
   `str.slice`, `str.split`, `str.join`, `str.trim`, `str.case`, `str.escape`,
   `str.unescape`, `str.len`, `str.starts`, `str.ends`, `str.contains`, and
@@ -350,7 +359,8 @@ tracked in detail.
   brace-style control flow, functions, variables, aliases, globbing, history,
   job control, and Windows/Unix support.
 
-[Unreleased]: https://github.com/cerfsh/cerf/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/cerfsh/cerf/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/cerfsh/cerf/releases/tag/v0.4.0
 [0.3.3]: https://github.com/cerfsh/cerf/releases/tag/v0.3.3
 [0.3.2]: https://github.com/cerfsh/cerf/releases/tag/v0.3.2
 [0.3.1]: https://github.com/cerfsh/cerf/releases/tag/v0.3.1
