@@ -227,11 +227,22 @@ fn collect_rows(operands: &[String], options: &Options) -> Result<Vec<Vec<String
 }
 
 fn split_row(line: &str, options: &Options) -> Vec<String> {
-    let mut fields: Vec<String> = if options.whitespace {
-        line.split_whitespace().map(str::to_string).collect()
+    let mut fields = Vec::new();
+    if options.whitespace {
+        for field in line.split_whitespace() {
+            fields.push(field.to_string());
+            if fields.len() > MAX_TABLE_COLUMNS {
+                break;
+            }
+        }
     } else {
-        line.split(&options.separator).map(str::to_string).collect()
-    };
+        for field in line.split(&options.separator) {
+            fields.push(field.to_string());
+            if fields.len() > MAX_TABLE_COLUMNS {
+                break;
+            }
+        }
+    }
     if fields.is_empty() {
         fields.push(String::new());
     }
@@ -635,6 +646,22 @@ mod tests {
         assert_eq!(
             split_row(" a \t b ", &options),
             vec![" a ".to_string(), " b ".to_string()]
+        );
+    }
+
+    #[test]
+    fn row_splitting_stops_after_the_column_limit() {
+        let (mut options, _) = parse_options(&args(&[])).unwrap();
+        let cells = vec!["x"; MAX_TABLE_COLUMNS + 10];
+        assert_eq!(
+            split_row(&cells.join("\t"), &options).len(),
+            MAX_TABLE_COLUMNS + 1
+        );
+
+        options.whitespace = true;
+        assert_eq!(
+            split_row(&cells.join(" "), &options).len(),
+            MAX_TABLE_COLUMNS + 1
         );
     }
 
