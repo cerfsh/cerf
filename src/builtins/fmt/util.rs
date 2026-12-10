@@ -1,0 +1,149 @@
+use crate::builtins::str::util::StrError;
+pub use crate::builtins::str::util::{map_inputs, report};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+/// An error raised by a `fmt.*` command. The underlying line-oriented input
+/// layer is shared with `str.*`, so the error type is shared as well.
+pub type FmtError = StrError;
+pub type Outcome = Result<i32, FmtError>;
+
+/// Upper bound for a single formatted line's requested width. Without a cap a
+/// typo such as `fmt.pad -w 1000000000` could allocate an enormous line.
+pub const MAX_WIDTH: usize = 1_000_000;
+
+/// Upper bound for `fmt.indent --size`.
+pub const MAX_INDENT: usize = 1_000_000;
+
+/// Display width in terminal columns, counting extended grapheme clusters.
+pub fn display_width(text: &str) -> usize {
+    text.graphemes(true).map(|grapheme| grapheme.width()).sum()
+}
+
+/// Return the longest prefix that fits in `max_width` columns without
+/// splitting a grapheme cluster.
+pub fn take_width(text: &str, max_width: usize) -> &str {
+    let mut width: usize = 0;
+    for (index, grapheme) in text.grapheme_indices(true) {
+        let grapheme_width = grapheme.width();
+        if width.saturating_add(grapheme_width) > max_width {
+            return &text[..index];
+        }
+        width += grapheme_width;
+    }
+    text
+}
+
+/// Split text into chunks no wider than `width` columns. A single grapheme
+/// wider than `width` is emitted on its own.
+pub fn split_width(text: &str, width: usize) -> Vec<&str> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if width == 0 {
+        return text.graphemes(true).collect();
+    }
+
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut used: usize = 0;
+    for (index, grapheme) in text.grapheme_indices(true) {
+        let grapheme_width = grapheme.width();
+        if used > 0 && used.saturating_add(grapheme_width) > width {
+            chunks.push(&text[start..index]);
+            start = index;
+            used = 0;
+        }
+        used += grapheme_width;
+    }
+    if start < text.len() {
+        chunks.push(&text[start..]);
+    }
+    chunks
+}
+
+/// Width of leading whitespace with tabs expanded at 8-column tab stops.
+pub fn indent_column_width(prefix: &str) -> usize {
+    let mut column = 0;
+    for grapheme in prefix.graphemes(true) {
+        if grapheme == "\t" {
+            column += 8 - (column % 8);
+        } else {
+            column += grapheme.width();
+        }
+    }
+    column
+}
+
+/// Parse a width option and enforce the per-line allocation cap.
+pub fn parse_width(value: &str, option: &str) -> Result<usize, FmtError> {
+    let width: usize = value
+        .parse()
+        .map_err(|_| FmtError::usage(format!("invalid {}: {}", option, value)))?;
+    if width > MAX_WIDTH {
+        return Err(FmtError::usage(format!(
+            "{} exceeds maximum of {}: {}",
+            option, MAX_WIDTH, value
+        )));
+    }
+    Ok(width)
+}
+
+/// Parse a non-negative integer option with an upper bound.
+pub fn parse_bounded(value: &str, option: &str, max: usize) -> Result<usize, FmtError> {
+    let number: usize = value
+        .parse()
+        .map_err(|_| FmtError::usage(format!("invalid {}: {}", option, value)))?;
+    if number > max {
+        return Err(FmtError::usage(format!(
+            "{} exceeds maximum of {}: {}",
+            option, max, value
+        )));
+    }
+    Ok(number)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_width_counts_columns_not_characters() {
+        assert_eq!(display_width("abc"), 3);
+        assert_eq!(display_width("日本"), 4);
+        assert_eq!(display_width("e\u{301}"), 1);
+    }
+
+    #[test]
+    fn take_width_never_splits_a_grapheme() {
+        assert_eq!(take_width("abcdef", 3), "abc");
+        assert_eq!(take_width("日本語", 4), "日本");
+        assert_eq!(take_width("日本語", 3), "日");
+        assert_eq!(take_width("e\u{301}x", 1), "e\u{301}");
+        assert_eq!(take_width("abc", 100), "abc");
+    }
+
+    #[test]
+    fn split_width_keeps_wide_graphemes_whole() {
+        assert_eq!(split_width("abcdef", 2), vec!["ab", "cd", "ef"]);
+        assert_eq!(split_width("日本語", 4), vec!["日本", "語"]);
+        assert_eq!(split_width("日本語", 1), vec!["日", "本", "語"]);
+    }
+
+    #[test]
+    fn tab_stops_expand_to_eight_columns() {
+        assert_eq!(indent_column_width(""), 0);
+        assert_eq!(indent_column_width("  "), 2);
+        assert_eq!(indent_column_width("\t"), 8);
+        assert_eq!(indent_column_width(" \t"), 8);
+        assert_eq!(indent_column_width("\t "), 9);
+    }
+
+    #[test]
+    fn bounded_options_reject_negative_and_oversized_values() {
+        assert_eq!(parse_bounded("3", "--decimals", 9).unwrap(), 3);
+        assert!(parse_bounded("-1", "--decimals", 9).is_err());
+        assert!(parse_bounded("10", "--decimals", 9).is_err());
+        assert!(parse_width("1000001", "--width").is_err());
+    }
+}

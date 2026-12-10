@@ -1,0 +1,210 @@
+use crate::builtins::fmt::util::{self, FmtError};
+use crate::builtins::registry::CommandInfo;
+use crate::engine::state::{ExecutionResult, ShellState};
+
+pub const COMMAND_INFO: CommandInfo = CommandInfo {
+    name: "fmt.wrap",
+    description: "Wrap text to a display width.",
+    usage: "fmt.wrap [-w WIDTH] [--no-break-words] [STRING...]\n\nWrap each input line to WIDTH terminal columns. Existing newlines are\nhard breaks; each input line is wrapped as a separate paragraph.\nLeading whitespace is preserved when it fits, and internal whitespace\nis collapsed. Long words are hard-broken unless --no-break-words is\ngiven. WIDTH defaults to COLUMNS, or 80 when COLUMNS is unavailable.\nWith no STRING, read standard input line by line.\n\nOptions:\n  -w, --width WIDTH   Maximum display width\n      --no-break-words Keep overlong words intact",
+    run: runner,
+};
+
+#[derive(Default)]
+struct Options {
+    width: Option<usize>,
+    break_words: bool,
+}
+
+pub fn runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
+    util::report(COMMAND_INFO.name, wrap(args, state))
+}
+
+fn wrap(args: &[String], state: &ShellState) -> util::Outcome {
+    let (options, operands) = parse_options(args)?;
+    let width = match options.width {
+        Some(width) => width,
+        None => default_width(state),
+    };
+    if width == 0 {
+        return Err(FmtError::usage("--width must be greater than zero"));
+    }
+    let break_words = options.break_words;
+    util::map_inputs(&operands, |input| Ok(wrap_input(input, width, break_words)))?;
+    Ok(0)
+}
+
+fn default_width(state: &ShellState) -> usize {
+    state
+        .get_var_string("COLUMNS")
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|width| (1..=util::MAX_WIDTH).contains(width))
+        .unwrap_or(80)
+}
+
+fn wrap_input(input: &str, width: usize, break_words: bool) -> String {
+    let content = input.trim_start_matches(char::is_whitespace);
+    let leading = &input[..input.len() - content.len()];
+    let content = content.trim_end();
+    if content.is_empty() {
+        return String::new();
+    }
+
+    let indent_width = util::indent_column_width(leading);
+    let (prefix, available) = if indent_width < width {
+        (leading, width - indent_width)
+    } else {
+        ("", width)
+    };
+
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut current_width = 0;
+
+    for word in content.split_whitespace() {
+        let word_width = util::display_width(word);
+        let needed = if current.is_empty() {
+            word_width
+        } else {
+            current_width + 1 + word_width
+        };
+        if needed <= available {
+            if !current.is_empty() {
+                current.push(' ');
+                current_width += 1;
+            }
+            current.push_str(word);
+            current_width += word_width;
+            continue;
+        }
+
+        if !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+            current_width = 0;
+        }
+
+        if word_width <= available {
+            current.push_str(word);
+            current_width = word_width;
+        } else if break_words {
+            let chunks = util::split_width(word, available);
+            if let Some((last, rest)) = chunks.split_last() {
+                for chunk in rest {
+                    lines.push((*chunk).to_string());
+                }
+                current.push_str(last);
+                current_width = util::display_width(last);
+            }
+        } else {
+            lines.push(word.to_string());
+        }
+    }
+
+    if !current.is_empty() {
+        lines.push(current);
+    }
+
+    if prefix.is_empty() {
+        lines.join("\n")
+    } else {
+        lines
+            .iter()
+            .map(|line| format!("{}{}", prefix, line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), FmtError> {
+    let mut options = Options {
+        width: None,
+        break_words: true,
+    };
+    let mut positionals = Vec::new();
+    let mut index = 0;
+    let mut parse_options = true;
+
+    while index < args.len() {
+        let argument = args[index].as_str();
+        if parse_options && argument == "--" {
+            parse_options = false;
+        } else if parse_options && matches!(argument, "-w" | "--width") {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                return Err(FmtError::usage("--width requires a value"));
+            };
+            options.width = Some(util::parse_width(value, "--width")?);
+        } else if parse_options && argument == "--no-break-words" {
+            options.break_words = false;
+        } else if parse_options && argument.starts_with('-') && argument != "-" {
+            return Err(FmtError::usage(format!("unknown option: {}", argument)));
+        } else {
+            positionals.push(argument.to_string());
+        }
+        index += 1;
+    }
+
+    Ok((options, positionals))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn wraps_at_word_boundaries() {
+        assert_eq!(
+            wrap_input("the quick brown fox", 10, true),
+            "the quick\nbrown fox"
+        );
+        assert_eq!(wrap_input("one two three", 7, true), "one two\nthree");
+    }
+
+    #[test]
+    fn long_words_are_broken_by_default() {
+        assert_eq!(wrap_input("abcdefgh", 5, true), "abcde\nfgh");
+        assert_eq!(wrap_input("ab 日本語", 5, true), "ab\n日本\n語");
+    }
+
+    #[test]
+    fn long_words_can_overflow() {
+        assert_eq!(wrap_input("abcdefgh", 5, false), "abcdefgh");
+        assert_eq!(wrap_input("ab abcdefgh", 5, false), "ab\nabcdefgh");
+    }
+
+    #[test]
+    fn leading_indent_is_preserved_when_it_fits() {
+        assert_eq!(
+            wrap_input("  the quick brown fox", 12, true),
+            "  the quick\n  brown fox"
+        );
+        assert_eq!(wrap_input("    abcdef", 3, true), "abc\ndef");
+    }
+
+    #[test]
+    fn blank_lines_stay_blank() {
+        assert_eq!(wrap_input("", 10, true), "");
+        assert_eq!(wrap_input("   ", 10, true), "");
+    }
+
+    #[test]
+    fn options_are_parsed() {
+        let arguments = args(&["-w", "20", "--no-break-words", "text"]);
+        let (options, operands) = parse_options(&arguments).unwrap();
+        assert_eq!(options.width, Some(20));
+        assert!(!options.break_words);
+        assert_eq!(operands, vec!["text".to_string()]);
+    }
+
+    #[test]
+    fn zero_width_is_a_usage_error() {
+        let state = ShellState::new();
+        assert_eq!(
+            wrap(&args(&["-w", "0", "text"]), &state).unwrap_err().code,
+            2
+        );
+    }
+}
