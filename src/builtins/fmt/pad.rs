@@ -1,4 +1,4 @@
-use crate::builtins::fmt::util::{self, FmtError};
+use crate::builtins::fmt::util::{self, Align, FmtError};
 use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
 use unicode_segmentation::UnicodeSegmentation;
@@ -10,25 +10,6 @@ pub const COMMAND_INFO: CommandInfo = CommandInfo {
     usage: "fmt.pad -w WIDTH [--align left|right|center] [--char CHAR] [STRING...]\n\nPad each input with CHAR (a space by default) until it occupies WIDTH\nterminal columns. Text is left-aligned by default; --align selects\nleft, right, or center alignment. Inputs already at least WIDTH wide\nare left unchanged. With no STRING, read standard input line by line.\n\nOptions:\n  -w, --width WIDTH       Target display width\n      --align ALIGNMENT   left (default), right, or center\n      --char CHAR         One single-column fill character",
     run: runner,
 };
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Align {
-    #[default]
-    Left,
-    Right,
-    Center,
-}
-
-impl Align {
-    fn parse(value: &str) -> Result<Self, FmtError> {
-        match value {
-            "left" => Ok(Self::Left),
-            "right" => Ok(Self::Right),
-            "center" => Ok(Self::Center),
-            _ => Err(FmtError::usage(format!("unknown alignment: {}", value))),
-        }
-    }
-}
 
 struct Options {
     width: Option<usize>,
@@ -46,32 +27,9 @@ fn pad(args: &[String]) -> util::Outcome {
         return Err(FmtError::usage("missing -w/--width"));
     };
     util::map_inputs(&operands, |input| {
-        Ok(pad_input(input, width, options.align, &options.fill))
+        Ok(util::pad_text(input, width, options.align, &options.fill))
     })?;
     Ok(0)
-}
-
-fn pad_input(input: &str, width: usize, align: Align, fill: &str) -> String {
-    let used = util::display_width(input);
-    if used >= width {
-        return input.to_string();
-    }
-
-    let padding = width - used;
-    let (left, right) = match align {
-        Align::Left => (0, padding),
-        Align::Right => (padding, 0),
-        Align::Center => (padding / 2, padding - padding / 2),
-    };
-    let mut result = String::with_capacity(input.len() + padding * fill.len());
-    for _ in 0..left {
-        result.push_str(fill);
-    }
-    result.push_str(input);
-    for _ in 0..right {
-        result.push_str(fill);
-    }
-    result
 }
 
 fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), FmtError> {
@@ -144,22 +102,25 @@ mod tests {
 
     #[test]
     fn padding_uses_display_width() {
-        assert_eq!(pad_input("abc", 6, Align::Left, " "), "abc   ");
-        assert_eq!(pad_input("日本", 6, Align::Left, " "), "日本  ");
-        assert_eq!(pad_input("e\u{301}", 3, Align::Left, " "), "e\u{301}  ");
+        assert_eq!(util::pad_text("abc", 6, Align::Left, " "), "abc   ");
+        assert_eq!(util::pad_text("日本", 6, Align::Left, " "), "日本  ");
+        assert_eq!(
+            util::pad_text("e\u{301}", 3, Align::Left, " "),
+            "e\u{301}  "
+        );
     }
 
     #[test]
     fn alignment_places_padding_on_the_requested_side() {
-        assert_eq!(pad_input("abc", 6, Align::Right, " "), "   abc");
-        assert_eq!(pad_input("abc", 7, Align::Center, " "), "  abc  ");
-        assert_eq!(pad_input("abc", 6, Align::Center, " "), " abc  ");
+        assert_eq!(util::pad_text("abc", 6, Align::Right, " "), "   abc");
+        assert_eq!(util::pad_text("abc", 7, Align::Center, " "), "  abc  ");
+        assert_eq!(util::pad_text("abc", 6, Align::Center, " "), " abc  ");
     }
 
     #[test]
     fn wide_inputs_are_not_truncated() {
-        assert_eq!(pad_input("abcdef", 3, Align::Left, " "), "abcdef");
-        assert_eq!(pad_input("日本", 3, Align::Left, " "), "日本");
+        assert_eq!(util::pad_text("abcdef", 3, Align::Left, " "), "abcdef");
+        assert_eq!(util::pad_text("日本", 3, Align::Left, " "), "日本");
     }
 
     #[test]

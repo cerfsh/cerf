@@ -24,9 +24,52 @@ pub const MAX_NUM_DIGITS: usize = 4_096;
 /// Maximum number of fraction digits accepted by `fmt.bytes --decimals`.
 pub const MAX_BYTE_DECIMALS: usize = 9;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Align {
+    #[default]
+    Left,
+    Right,
+    Center,
+}
+
+impl Align {
+    pub fn parse(value: &str) -> Result<Self, FmtError> {
+        match value {
+            "left" => Ok(Self::Left),
+            "right" => Ok(Self::Right),
+            "center" => Ok(Self::Center),
+            _ => Err(FmtError::usage(format!("unknown alignment: {}", value))),
+        }
+    }
+}
+
 /// Display width in terminal columns, counting extended grapheme clusters.
 pub fn display_width(text: &str) -> usize {
     text.graphemes(true).map(|grapheme| grapheme.width()).sum()
+}
+
+/// Pad text with `fill` until it occupies `width` display columns.
+pub fn pad_text(text: &str, width: usize, align: Align, fill: &str) -> String {
+    let used = display_width(text);
+    if used >= width {
+        return text.to_string();
+    }
+
+    let padding = width - used;
+    let (left, right) = match align {
+        Align::Left => (0, padding),
+        Align::Right => (padding, 0),
+        Align::Center => (padding / 2, padding - padding / 2),
+    };
+    let mut result = String::with_capacity(text.len() + padding * fill.len());
+    for _ in 0..left {
+        result.push_str(fill);
+    }
+    result.push_str(text);
+    for _ in 0..right {
+        result.push_str(fill);
+    }
+    result
 }
 
 /// Return the longest prefix that fits in `max_width` columns without
