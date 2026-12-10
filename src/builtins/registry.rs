@@ -71,6 +71,7 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::fmt::num::COMMAND_INFO,
     builtins::fmt::bytes::COMMAND_INFO,
     builtins::fmt::duration::COMMAND_INFO,
+    builtins::fmt::table::COMMAND_INFO,
     builtins::net::dns::COMMAND_INFO,
     builtins::net::fetch::COMMAND_INFO,
     builtins::net::http::COMMAND_INFO,

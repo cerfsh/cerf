@@ -1,5 +1,5 @@
 use crate::builtins::str::util::StrError;
-pub use crate::builtins::str::util::{map_inputs, report};
+pub use crate::builtins::str::util::{LineSink, for_each_input, map_inputs, report};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
