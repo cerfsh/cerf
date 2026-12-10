@@ -37,6 +37,31 @@ fn indent(args: &[String]) -> util::Outcome {
 }
 
 fn indent_input(input: &str, size: usize, tab: bool, unindent: bool, blank: bool) -> String {
+    let mut result = String::with_capacity(input.len());
+    let mut first = true;
+    let mut lines = input.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let terminated = lines.peek().is_some();
+        // A terminating newline ends the last line; it does not start a new
+        // one. An empty input is still one empty line.
+        if !terminated && line.is_empty() && !input.is_empty() {
+            break;
+        }
+        if !first {
+            result.push('\n');
+        }
+        first = false;
+        let line = if terminated {
+            line.strip_suffix('\r').unwrap_or(line)
+        } else {
+            line
+        };
+        result.push_str(&indent_line(line, size, tab, unindent, blank));
+    }
+    result
+}
+
+fn indent_line(input: &str, size: usize, tab: bool, unindent: bool, blank: bool) -> String {
     if unindent {
         return unindent_input(input, size, tab);
     }
@@ -111,6 +136,22 @@ mod tests {
         assert_eq!(indent_input("a", 2, false, false, false), "  a");
         assert_eq!(indent_input("", 2, false, false, false), "");
         assert_eq!(indent_input("", 2, false, false, true), "  ");
+    }
+
+    #[test]
+    fn multiline_operands_are_processed_line_by_line() {
+        assert_eq!(indent_input("a\nb", 2, false, false, false), "  a\n  b");
+        assert_eq!(indent_input("a\n\nb\n", 1, false, false, false), " a\n\n b");
+        assert_eq!(
+            indent_input("  a\n    b\n", 1, false, true, false),
+            " a\n   b"
+        );
+        assert_eq!(indent_input("a\r\nb\r\n", 1, false, false, false), " a\n b");
+    }
+
+    #[test]
+    fn multiline_blank_lines_follow_the_blank_option() {
+        assert_eq!(indent_input("a\n\nb", 1, false, false, true), " a\n \n b");
     }
 
     #[test]
