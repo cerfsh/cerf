@@ -1,4 +1,4 @@
-use reqwest::Client;
+use reqwest::{Client, ClientBuilder};
 use std::net::IpAddr;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -35,15 +35,19 @@ impl IpFamily {
 }
 
 static CLIENT: LazyLock<Result<Client, String>> = LazyLock::new(|| {
-    Client::builder()
-        .user_agent(concat!(
-            env!("CARGO_PKG_NAME"),
-            "/",
-            env!("CARGO_PKG_VERSION")
-        ))
+    builder()
         .build()
         .map_err(|error| format!("could not initialize HTTP client: {}", error.without_url()))
 });
+
+/// Start a client builder with the shell's default user agent.
+pub fn builder() -> ClientBuilder {
+    Client::builder().user_agent(concat!(
+        env!("CARGO_PKG_NAME"),
+        "/",
+        env!("CARGO_PKG_VERSION")
+    ))
+}
 
 /// Shared asynchronous HTTP client used by all network builtins.
 pub fn client() -> Result<&'static Client, String> {

@@ -131,6 +131,7 @@ fn pipeline_status_uses_last_builtin() {
 fn all_network_commands_are_registered() {
     for name in [
         "net.fetch",
+        "net.req",
         "net.wfp",
         "net.http",
         "net.listen",
@@ -151,6 +152,77 @@ fn all_network_commands_are_registered() {
             String::from_utf8_lossy(&output.stdout)
         );
     }
+}
+
+#[test]
+fn net_req_sends_a_body_through_the_isolated_builtin() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+    let address = listener.local_addr().expect("server address");
+    let (sender, receiver) = mpsc::channel();
+
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept request");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("read timeout");
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        loop {
+            let length = stream.read(&mut buffer).expect("read request");
+            if length == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..length]);
+            let Some(headers_end) = request
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .map(|position| position + 4)
+            else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&request[..headers_end]).to_ascii_lowercase();
+            let content_length = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:").map(str::trim))
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(0);
+            if request.len() >= headers_end + content_length {
+                break;
+            }
+        }
+        let _ = sender.send(String::from_utf8_lossy(&request).into_owned());
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
+            .expect("write response");
+    });
+
+    let output = cerf()
+        .args(["-c", &format!("net.req -d 'a=1' http://{address}/submit")])
+        .output()
+        .expect("run cerf");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "hello");
+
+    let request = receiver.recv().expect("captured request");
+    let lower = request.to_ascii_lowercase();
+    assert!(
+        lower.starts_with("post /submit http/1.1\r\n"),
+        "request was {request:?}"
+    );
+    assert!(lower.contains("content-type: application/x-www-form-urlencoded"));
+    assert!(request.ends_with("a=1"), "request was {request:?}");
+    server.join().expect("join test server");
 }
 
 #[test]
@@ -1586,6 +1658,8 @@ fn huge_timeouts_are_rejected_without_panicking() {
         format!("net.wfp 127.0.0.1 80 --timeout {huge}"),
         format!("net.socket 127.0.0.1 80 --connect-timeout {huge}"),
         format!("net.socket --udp 127.0.0.1 80 --idle-timeout {huge}"),
+        format!("net.req http://127.0.0.1/ --timeout {huge}"),
+        format!("net.req http://127.0.0.1/ --connect-timeout {huge}"),
     ] {
         let output = cerf().args(["-c", &command]).output().expect("run cerf");
         assert_eq!(
