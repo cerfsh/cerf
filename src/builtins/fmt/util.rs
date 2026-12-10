@@ -15,6 +15,12 @@ pub const MAX_WIDTH: usize = 1_000_000;
 /// Upper bound for `fmt.indent --size`.
 pub const MAX_INDENT: usize = 1_000_000;
 
+/// Maximum number of fraction digits accepted by `fmt.num --decimals`.
+pub const MAX_NUM_DECIMALS: usize = 1_000;
+
+/// Maximum number of digits accepted in one `fmt.num` operand.
+pub const MAX_NUM_DIGITS: usize = 4_096;
+
 /// Display width in terminal columns, counting extended grapheme clusters.
 pub fn display_width(text: &str) -> usize {
     text.graphemes(true).map(|grapheme| grapheme.width()).sum()
@@ -89,6 +95,34 @@ pub fn parse_width(value: &str, option: &str) -> Result<usize, FmtError> {
     Ok(width)
 }
 
+/// True when the token is a plain signed decimal, so `fmt.num -1.5` is
+/// treated as an operand instead of an unknown option.
+pub fn is_decimal_like(value: &str) -> bool {
+    let digits = value
+        .strip_prefix('+')
+        .or_else(|| value.strip_prefix('-'))
+        .unwrap_or(value);
+    if digits.is_empty() {
+        return false;
+    }
+
+    let mut dots = 0;
+    let mut digit_count = 0;
+    for byte in digits.bytes() {
+        match byte {
+            b'0'..=b'9' => digit_count += 1,
+            b'.' => {
+                dots += 1;
+                if dots > 1 {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    digit_count > 0
+}
+
 /// Parse a non-negative integer option with an upper bound.
 pub fn parse_bounded(value: &str, option: &str, max: usize) -> Result<usize, FmtError> {
     let number: usize = value
@@ -137,6 +171,15 @@ mod tests {
         assert_eq!(indent_column_width("\t"), 8);
         assert_eq!(indent_column_width(" \t"), 8);
         assert_eq!(indent_column_width("\t "), 9);
+    }
+
+    #[test]
+    fn signed_decimals_are_recognized_as_operands() {
+        assert!(is_decimal_like("-1.5"));
+        assert!(is_decimal_like(".5"));
+        assert!(is_decimal_like("5."));
+        assert!(!is_decimal_like("1.2.3"));
+        assert!(!is_decimal_like("-"));
     }
 
     #[test]
