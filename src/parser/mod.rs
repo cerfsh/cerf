@@ -370,33 +370,90 @@ fn validate_braced_expansions(input: &str) -> Result<(), String> {
 /// with a clear diagnostic instead of being misread as literal text or a
 /// nested subshell.
 fn validate_unsupported_syntax(input: &str) -> Result<(), String> {
-    let mut chars = input.chars().peekable();
+    let bytes = input.as_bytes();
+    let mut index = 0;
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
 
-    while let Some(ch) = chars.next() {
+    while index < bytes.len() {
+        let byte = bytes[index];
         if escaped {
             escaped = false;
+            index += 1;
             continue;
         }
-        match ch {
-            '\\' if !in_single => escaped = true,
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            '`' if !in_single => {
+        if in_single {
+            if byte == b'\'' {
+                in_single = false;
+            }
+            index += 1;
+            continue;
+        }
+        if in_double {
+            match byte {
+                b'\\' => {
+                    escaped = true;
+                    index += 1;
+                }
+                b'"' => {
+                    in_double = false;
+                    index += 1;
+                }
+                b'`' => {
+                    return Err(
+                        "backtick command substitution is not supported; use $(...)".to_string()
+                    );
+                }
+                b'$' if bytes.get(index + 1) == Some(&b'(') => {
+                    if bytes.get(index + 2) == Some(&b'(') {
+                        return Err("arithmetic expansion is not supported".to_string());
+                    }
+                    // A substitution body is a fresh shell context: quotes
+                    // inside it protect syntax even when the `$(` itself is
+                    // inside a double-quoted word.
+                    if let Some(close) = matching_paren(input, index + 1) {
+                        validate_unsupported_syntax(&input[index + 2..close])?;
+                        index = close + 1;
+                    } else {
+                        index += 1;
+                    }
+                }
+                _ => index += 1,
+            }
+            continue;
+        }
+
+        match byte {
+            b'\\' => {
+                escaped = true;
+                index += 1;
+            }
+            b'\'' => {
+                in_single = true;
+                index += 1;
+            }
+            b'"' => {
+                in_double = true;
+                index += 1;
+            }
+            b'`' => {
                 return Err(
                     "backtick command substitution is not supported; use $(...)".to_string()
                 );
             }
-            '$' if !in_single && chars.peek() == Some(&'(') => {
-                let mut lookahead = chars.clone();
-                lookahead.next();
-                if lookahead.peek() == Some(&'(') {
+            b'$' if bytes.get(index + 1) == Some(&b'(') => {
+                if bytes.get(index + 2) == Some(&b'(') {
                     return Err("arithmetic expansion is not supported".to_string());
                 }
+                if let Some(close) = matching_paren(input, index + 1) {
+                    validate_unsupported_syntax(&input[index + 2..close])?;
+                    index = close + 1;
+                } else {
+                    index += 1;
+                }
             }
-            _ => {}
+            _ => index += 1,
         }
     }
 
@@ -1310,6 +1367,12 @@ mod tests {
         assert!(parse_pipeline("echo \\$((1 + 2))", &vars).is_some());
         assert!(parse_pipeline("echo '`date`'", &vars).is_some());
         assert!(parse_pipeline("echo \\`date\\`", &vars).is_some());
+
+        // A substitution body is a fresh quoting context.
+        assert!(parse_pipeline("echo \"$(echo '`date`')\"", &vars).is_some());
+        assert!(parse_pipeline("echo \"$(echo '$((1 + 2))')\"", &vars).is_some());
+        assert!(parse_pipeline("echo \"$(echo `date`)\"", &vars).is_none());
+        assert!(parse_pipeline("echo \"$(echo $((1 + 2)))\"", &vars).is_none());
     }
 
     #[test]
