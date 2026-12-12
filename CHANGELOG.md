@@ -48,6 +48,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and renders optional Unicode or ASCII borders. Input is buffered to measure
   columns before writing.
 
+### Changed
+
+- Dependency bumps in `Cargo.lock`, including `tokio` 1.54.2, `rustls`
+  0.23.49, `serde`/`serde_json` 1.0.230/1.0.157, `sysinfo` 0.40.5,
+  `unicode-segmentation` 1.14.0, and the Windows crates (`windows-registry`
+  0.6.1 → 0.101.0, `windows-sys` 0.101.0).
+
 ### Fixed
 
 - In-process commands now expand their words before installing temporary
@@ -56,6 +63,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Background blocks, functions in pipelines, and other child scripts now
   inherit the parent's full shell state instead of only exported environment
   variables.
+- Windows block subshells no longer re-apply their top-level redirects in the
+  child, which previously made the child respawn in a loop.
+- Windows `wait` no longer hangs when a completion-port message never arrives:
+  job control cross-checks running processes directly, and the completion-port
+  receiver now starts in every launch mode, so `wait` and `fg` also work in
+  script mode.
 
 ## [0.4.0] - 2026-12-06
 
