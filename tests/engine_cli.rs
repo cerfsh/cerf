@@ -2853,3 +2853,35 @@ fn subshells_are_recognized_after_negation_and_pipes() {
     assert_eq!(String::from_utf8_lossy(&piped.stdout), "hi\n");
     assert_eq!(piped.status.code(), Some(0), "{piped:?}");
 }
+
+#[test]
+fn background_blocks_and_pipeline_functions_inherit_unexported_state() {
+    let background = cerf()
+        .args([
+            "-c",
+            "X=unexported; if true { io.echo \"block:$X\" } & wait",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(background.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&background.stdout).contains("block:unexported"),
+        "stdout: {}",
+        String::from_utf8_lossy(&background.stdout)
+    );
+
+    let function = cerf()
+        .args([
+            "-c",
+            "X=unexported; func show { io.echo \"fn:$X\"; }; show | cat",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(function.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&function.stdout),
+        "fn:unexported\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&function.stderr)
+    );
+}
