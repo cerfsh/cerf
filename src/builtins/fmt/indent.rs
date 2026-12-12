@@ -17,6 +17,11 @@ struct Options {
     blank: bool,
 }
 
+/// Upper bound for expanded indented output from one input record. Repeating a
+/// long indent on every line can otherwise amplify a small input hundreds of
+/// times over.
+const MAX_INDENT_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
+
 pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     util::report(COMMAND_INFO.name, indent(args))
 }
@@ -25,18 +30,18 @@ fn indent(args: &[String]) -> util::Outcome {
     let (options, operands) = parse_options(args)?;
     let size = options.size.unwrap_or(4);
     util::map_inputs(&operands, |input| {
-        Ok(indent_input(
-            input,
-            size,
-            options.tab,
-            options.unindent,
-            options.blank,
-        ))
+        indent_input(input, size, options.tab, options.unindent, options.blank)
     })?;
     Ok(0)
 }
 
-fn indent_input(input: &str, size: usize, tab: bool, unindent: bool, blank: bool) -> String {
+fn indent_input(
+    input: &str,
+    size: usize,
+    tab: bool,
+    unindent: bool,
+    blank: bool,
+) -> Result<String, FmtError> {
     let mut result = String::with_capacity(input.len());
     let mut first = true;
     let mut lines = input.split('\n').peekable();
@@ -47,18 +52,52 @@ fn indent_input(input: &str, size: usize, tab: bool, unindent: bool, blank: bool
         if !terminated && line.is_empty() && !input.is_empty() {
             break;
         }
-        if !first {
-            result.push('\n');
-        }
-        first = false;
         let line = if terminated {
             line.strip_suffix('\r').unwrap_or(line)
         } else {
             line
         };
+        let separator = usize::from(!first);
+        let additional = separator
+            .checked_add(projected_line_bytes(line, size, tab, unindent, blank))
+            .ok_or_else(indent_output_too_large)?;
+        check_indent_output_size(result.len(), additional)?;
+        if !first {
+            result.push('\n');
+        }
+        first = false;
         result.push_str(&indent_line(line, size, tab, unindent, blank));
     }
-    result
+    Ok(result)
+}
+
+/// Byte length of the line that `indent_line` will produce, without allocating
+/// it first.
+fn projected_line_bytes(input: &str, size: usize, tab: bool, unindent: bool, blank: bool) -> usize {
+    if unindent {
+        unindent_prefix(input, size, tab).len()
+    } else if !blank && input.trim().is_empty() {
+        input.len()
+    } else {
+        input.len().saturating_add(size)
+    }
+}
+
+fn check_indent_output_size(current: usize, additional: usize) -> Result<(), FmtError> {
+    let total = current
+        .checked_add(additional)
+        .ok_or_else(indent_output_too_large)?;
+    if total > MAX_INDENT_OUTPUT_BYTES {
+        return Err(FmtError::runtime(format!(
+            "indented output exceeds {} bytes; reduce the indent or input size",
+            MAX_INDENT_OUTPUT_BYTES
+        )));
+    }
+    Ok(())
+}
+
+fn indent_output_too_large() -> FmtError {
+    FmtError::runtime("indented output is too large")
 }
 
 fn indent_line(input: &str, size: usize, tab: bool, unindent: bool, blank: bool) -> String {
@@ -79,6 +118,10 @@ fn indent_line(input: &str, size: usize, tab: bool, unindent: bool, blank: bool)
 }
 
 fn unindent_input(input: &str, size: usize, tab: bool) -> String {
+    unindent_prefix(input, size, tab).to_string()
+}
+
+fn unindent_prefix(input: &str, size: usize, tab: bool) -> &str {
     let unit = if tab { '\t' } else { ' ' };
     let mut result = input;
     for _ in 0..size {
@@ -87,7 +130,7 @@ fn unindent_input(input: &str, size: usize, tab: bool) -> String {
         };
         result = rest;
     }
-    result.to_string()
+    result
 }
 
 fn parse_options(args: &[String]) -> Result<(Options, Vec<String>), FmtError> {
@@ -131,32 +174,33 @@ mod tests {
         values.iter().map(|value| value.to_string()).collect()
     }
 
+    fn indented(input: &str, size: usize, tab: bool, unindent: bool, blank: bool) -> String {
+        indent_input(input, size, tab, unindent, blank).unwrap()
+    }
+
     #[test]
     fn indents_each_non_blank_line() {
-        assert_eq!(indent_input("a", 2, false, false, false), "  a");
-        assert_eq!(indent_input("", 2, false, false, false), "");
-        assert_eq!(indent_input("", 2, false, false, true), "  ");
+        assert_eq!(indented("a", 2, false, false, false), "  a");
+        assert_eq!(indented("", 2, false, false, false), "");
+        assert_eq!(indented("", 2, false, false, true), "  ");
     }
 
     #[test]
     fn multiline_operands_are_processed_line_by_line() {
-        assert_eq!(indent_input("a\nb", 2, false, false, false), "  a\n  b");
-        assert_eq!(indent_input("a\n\nb\n", 1, false, false, false), " a\n\n b");
-        assert_eq!(
-            indent_input("  a\n    b\n", 1, false, true, false),
-            " a\n   b"
-        );
-        assert_eq!(indent_input("a\r\nb\r\n", 1, false, false, false), " a\n b");
+        assert_eq!(indented("a\nb", 2, false, false, false), "  a\n  b");
+        assert_eq!(indented("a\n\nb\n", 1, false, false, false), " a\n\n b");
+        assert_eq!(indented("  a\n    b\n", 1, false, true, false), " a\n   b");
+        assert_eq!(indented("a\r\nb\r\n", 1, false, false, false), " a\n b");
     }
 
     #[test]
     fn multiline_blank_lines_follow_the_blank_option() {
-        assert_eq!(indent_input("a\n\nb", 1, false, false, true), " a\n \n b");
+        assert_eq!(indented("a\n\nb", 1, false, false, true), " a\n \n b");
     }
 
     #[test]
     fn tabs_are_used_when_requested() {
-        assert_eq!(indent_input("a", 2, true, false, false), "\t\ta");
+        assert_eq!(indented("a", 2, true, false, false), "\t\ta");
     }
 
     #[test]
@@ -170,8 +214,16 @@ mod tests {
 
     #[test]
     fn zero_size_is_a_no_op() {
-        assert_eq!(indent_input("a", 0, false, false, false), "a");
-        assert_eq!(indent_input(" a", 0, false, true, false), " a");
+        assert_eq!(indented("a", 0, false, false, false), "a");
+        assert_eq!(indented(" a", 0, false, true, false), " a");
+    }
+
+    #[test]
+    fn expanded_output_is_bounded() {
+        let mut input = " ".repeat(util::MAX_INDENT - 1);
+        input.push_str(&"a\n".repeat(100));
+        let error = indent_input(&input, util::MAX_INDENT, false, false, true).unwrap_err();
+        assert_eq!(error.code, 2);
     }
 
     #[test]
