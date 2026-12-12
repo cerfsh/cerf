@@ -1097,6 +1097,20 @@ mod tests {
             entries[0].pipeline.commands[0],
             CommandNode::Subshell { .. }
         ));
+
+        let entries = parse_pipeline("echo hi | (str.trim)", &vars).unwrap();
+        assert_eq!(entries[0].pipeline.commands.len(), 2);
+        assert!(matches!(
+            entries[0].pipeline.commands[1],
+            CommandNode::Subshell { .. }
+        ));
+
+        let entries = parse_pipeline("! (test.false)", &vars).unwrap();
+        assert!(entries[0].pipeline.negated);
+        assert!(matches!(
+            entries[0].pipeline.commands[0],
+            CommandNode::Subshell { .. }
+        ));
     }
 
     #[test]

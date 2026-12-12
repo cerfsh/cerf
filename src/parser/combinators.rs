@@ -680,6 +680,9 @@ pub fn parse_pipeline_expr(input: &str) -> IResult<&str, Pipeline> {
         (input, false)
     };
 
+    // Whitespace before a command node is significant for the `(` subshell
+    // check, which happens before the simple-command fallback.
+    let (rest, _) = multispace0(rest)?;
     let (mut rest, first) = parse_command_node(rest)?;
     let mut commands = vec![first];
 
@@ -687,7 +690,7 @@ pub fn parse_pipeline_expr(input: &str) -> IResult<&str, Pipeline> {
         let trimmed = rest.trim_start();
         // A pipe is a single `|` NOT followed by another `|` (that would be `||`).
         if trimmed.starts_with('|') && !trimmed.starts_with("||") {
-            let after_pipe = &trimmed[1..];
+            let after_pipe = trimmed[1..].trim_start();
             match parse_command_node(after_pipe) {
                 Ok((after_cmd, cmd)) => {
                     commands.push(cmd);

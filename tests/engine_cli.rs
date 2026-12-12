@@ -2831,3 +2831,25 @@ fn background_subshell_is_registered_and_isolated() {
     assert!(stdout.lines().any(|line| line == "parent"), "{stdout:?}");
     assert_eq!(output.status.code(), Some(0));
 }
+
+#[test]
+fn subshells_are_recognized_after_negation_and_pipes() {
+    let negated = cerf()
+        .args(["-c", "! (test.false)"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(negated.status.code(), Some(0), "{negated:?}");
+
+    let inverted = cerf()
+        .args(["-c", "! (test.true)"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(inverted.status.code(), Some(1), "{inverted:?}");
+
+    let piped = cerf()
+        .args(["-c", "io.echo hi | (str.trim)"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), "hi\n");
+    assert_eq!(piped.status.code(), Some(0), "{piped:?}");
+}
