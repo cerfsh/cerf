@@ -107,7 +107,12 @@ fn main() -> ExitCode {
             // `tcsetpgrp` stops it, hanging `-c` on a controlling terminal.
             signals::init();
             let mut state = ShellState::new();
-            state.set_positional_parameters(&positional);
+            let inherited = apply_internal_snapshot(&mut state);
+            // Internal script children have no CLI operands and keep the
+            // positional parameters carried by the snapshot.
+            if !inherited || !positional.is_empty() {
+                state.set_positional_parameters(&positional);
+            }
             let code = match parser::parse_pipeline(&script, &state.variables) {
                 Some(entries) => engine::execute_list(entries, &mut state).1,
                 None if parser::is_blank_or_comment_only(&script) => 0,
@@ -287,55 +292,64 @@ fn run_internal_builtin(name: &str, args: &[String]) -> i32 {
     };
     let mut state = ShellState::new();
     state.internal_builtin = true;
-    if let Some(path) = env::var_os(engine::state::SNAPSHOT_ENV) {
-        // SAFETY: called before this process starts any threads.
-        unsafe { env::remove_var(engine::state::SNAPSHOT_ENV) };
-        let mut applied = false;
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                if let Some(assignments) = state.apply_snapshot(&bytes) {
-                    applied = true;
-                    // Preserve the snapshot values of unexported variables
-                    // when merging the inherited environment.
-                    for (key, value) in env::vars_os() {
-                        let key = key.to_string_lossy().into_owned();
-                        let value = value.to_string_lossy().into_owned();
-                        match state.variables.get_mut(&key) {
-                            Some(var) if var.exported => {
-                                var.value = engine::state::VarValue::String(value);
-                            }
-                            Some(_) => {}
-                            None => {
-                                let mut var = engine::state::Variable::new_string(value);
-                                var.exported = true;
-                                state.variables.insert(key, var);
-                            }
+    apply_internal_snapshot(&mut state);
+    (command.run)(args, &mut state).1
+}
+
+/// Apply the launch-time state snapshot named by `CERF_INTERNAL_STATE`.
+///
+/// Returns true when a snapshot was applied. The file is removed only after
+/// its magic and version validate, so an unrelated or stale environment value
+/// can never delete an arbitrary file.
+fn apply_internal_snapshot(state: &mut ShellState) -> bool {
+    let Some(path) = env::var_os(engine::state::SNAPSHOT_ENV) else {
+        return false;
+    };
+    // SAFETY: called before this process starts any threads.
+    unsafe { env::remove_var(engine::state::SNAPSHOT_ENV) };
+    let mut applied = false;
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            if let Some(assignments) = state.apply_snapshot(&bytes) {
+                applied = true;
+                // Preserve the snapshot values of unexported variables when
+                // merging the inherited environment.
+                for (key, value) in env::vars_os() {
+                    let key = key.to_string_lossy().into_owned();
+                    let value = value.to_string_lossy().into_owned();
+                    match state.variables.get_mut(&key) {
+                        Some(var) if var.exported => {
+                            var.value = engine::state::VarValue::String(value);
+                        }
+                        Some(_) => {}
+                        None => {
+                            let mut var = engine::state::Variable::new_string(value);
+                            var.exported = true;
+                            state.variables.insert(key, var);
                         }
                     }
-                    for (key, value) in assignments {
-                        let var = state
-                            .variables
-                            .entry(key)
-                            .or_insert_with(|| engine::state::Variable::new_string(String::new()));
-                        var.value = engine::state::VarValue::String(value);
-                        var.exported = true;
-                    }
-                } else {
-                    eprintln!(
-                        "cerf: warning: ignoring state snapshot not created by cerf: {}",
-                        path.display()
-                    );
                 }
+                for (key, value) in assignments {
+                    let var = state
+                        .variables
+                        .entry(key)
+                        .or_insert_with(|| engine::state::Variable::new_string(String::new()));
+                    var.value = engine::state::VarValue::String(value);
+                    var.exported = true;
+                }
+            } else {
+                eprintln!(
+                    "cerf: warning: ignoring state snapshot not created by cerf: {}",
+                    path.display()
+                );
             }
-            Err(error) => eprintln!("cerf: warning: could not read state snapshot: {}", error),
         }
-        // Only remove a file whose contents proved it was our snapshot; an
-        // inherited or stale variable value must be left untouched.
-        if applied {
-            let _ = std::fs::remove_file(&path);
-        }
+        Err(error) => eprintln!("cerf: warning: could not read state snapshot: {}", error),
     }
-    (command.run)(args, &mut state).1
+    if applied {
+        let _ = std::fs::remove_file(&path);
+    }
+    applied
 }
 
 /// Source `~/.cerfrc` if it exists.

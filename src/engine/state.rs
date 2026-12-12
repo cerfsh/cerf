@@ -146,6 +146,10 @@ pub const SNAPSHOT_ENV: &str = "CERF_INTERNAL_STATE";
 /// `CERF_INTERNAL_STATE` cannot destroy an unrelated file.
 const SNAPSHOT_MAGIC: &[u8] = b"cerf-snapshot\0";
 
+/// Snapshot layout version. It lives inside the magic-protected payload so
+/// files from another build are rejected instead of being misread.
+const SNAPSHOT_VERSION: u32 = 1;
+
 /// Is `name` a valid shell/environment identifier?
 ///
 /// Environment APIs panic for empty names or names containing `=`, so every
@@ -382,36 +386,64 @@ impl ShellState {
         dirs::home_dir().map(|h| h.join(".cerf_history"))
     }
 
-    /// Serialize variables and `set` options so an internal-builtin child can
-    /// start from the parent's launch-time state.
+    /// Serialize the shell state a child process must inherit at launch time.
+    ///
+    /// Jobs, history, and terminal ownership stay behind: a child gets its own
+    /// process environment. Local function scopes are included so command
+    /// substitution inside a function still sees `local` variables.
     fn snapshot(&self, assignments: &[(String, String)]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(SNAPSHOT_MAGIC);
-        out.extend_from_slice(&(self.variables.len() as u32).to_le_bytes());
-        for (name, var) in &self.variables {
-            let (values, is_array): (Vec<&String>, bool) = match &var.value {
-                VarValue::String(value) => (vec![value], false),
-                VarValue::Array(values) => (values.iter().collect(), true),
-            };
-            let flags = (is_array as u8)
-                | ((var.readonly as u8) << 1)
-                | ((var.integer as u8) << 2)
-                | ((var.exported as u8) << 3);
-            out.push(flags);
-            push_bytes(&mut out, name.as_bytes());
-            out.extend_from_slice(&(values.len() as u32).to_le_bytes());
-            for value in values {
-                push_bytes(&mut out, value.as_bytes());
-            }
+        out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+
+        push_variables(&mut out, &self.variables);
+        out.extend_from_slice(&(self.scopes.len() as u32).to_le_bytes());
+        for scope in &self.scopes {
+            push_variables(&mut out, scope);
         }
+
+        out.extend_from_slice(&(self.functions.len() as u32).to_le_bytes());
+        for (name, body) in &self.functions {
+            push_bytes(&mut out, name.as_bytes());
+            push_bytes(
+                &mut out,
+                crate::engine::script::format_list(body).as_bytes(),
+            );
+        }
+
+        out.extend_from_slice(&(self.aliases.len() as u32).to_le_bytes());
+        for (name, value) in &self.aliases {
+            push_bytes(&mut out, name.as_bytes());
+            push_bytes(&mut out, value.as_bytes());
+        }
+
+        out.extend_from_slice(&(self.positional_args.len() as u32).to_le_bytes());
+        for value in &self.positional_args {
+            push_bytes(&mut out, value.as_bytes());
+        }
+
         out.extend_from_slice(&(self.set_options.len() as u32).to_le_bytes());
         for option in &self.set_options {
             push_bytes(&mut out, option.as_bytes());
         }
+
         out.extend_from_slice(&(assignments.len() as u32).to_le_bytes());
         for (key, value) in assignments {
             push_bytes(&mut out, key.as_bytes());
             push_bytes(&mut out, value.as_bytes());
+        }
+
+        out.extend_from_slice(&self.last_status.to_le_bytes());
+        out.extend_from_slice(&(self.dir_stack.len() as u32).to_le_bytes());
+        for dir in &self.dir_stack {
+            push_bytes(&mut out, dir.to_string_lossy().as_bytes());
+        }
+        match &self.previous_dir {
+            Some(dir) => {
+                out.push(1);
+                push_bytes(&mut out, dir.to_string_lossy().as_bytes());
+            }
+            None => out.push(0),
         }
         out
     }
@@ -427,56 +459,147 @@ impl ShellState {
         Ok(file.into_temp_path())
     }
 
-    /// Restore variables and options and return the separate prefix assignments.
-    /// Returns `None` for a malformed snapshot.
+    /// Restore the inherited shell state and return the separate prefix
+    /// assignments. Returns `None` for a malformed or incompatible snapshot.
     pub fn apply_snapshot(&mut self, bytes: &[u8]) -> Option<Vec<(String, String)>> {
-        let mut pos = SNAPSHOT_MAGIC.len();
         if !bytes.starts_with(SNAPSHOT_MAGIC) {
             return None;
         }
-        let var_count = take_u32(bytes, &mut pos)?;
-        let mut variables = HashMap::new();
-        for _ in 0..var_count {
-            let &flags = bytes.get(pos)?;
-            pos += 1;
-            let name = take_string(bytes, &mut pos)?;
-            let value_count = take_u32(bytes, &mut pos)?;
-            let mut values = Vec::new();
-            for _ in 0..value_count {
-                values.push(take_string(bytes, &mut pos)?);
-            }
-            let value = if flags & 1 == 1 {
-                VarValue::Array(values)
-            } else {
-                VarValue::String(values.into_iter().next().unwrap_or_default())
-            };
-            variables.insert(
-                name,
-                Variable {
-                    value,
-                    readonly: flags & 2 != 0,
-                    integer: flags & 4 != 0,
-                    exported: flags & 8 != 0,
-                },
-            );
+        let mut pos = SNAPSHOT_MAGIC.len();
+        if take_u32(bytes, &mut pos)? != SNAPSHOT_VERSION {
+            return None;
         }
+
+        let variables = take_variables(bytes, &mut pos)?;
+        let scope_count = take_u32(bytes, &mut pos)?;
+        let mut scopes = Vec::new();
+        for _ in 0..scope_count {
+            scopes.push(take_variables(bytes, &mut pos)?);
+        }
+
+        let function_count = take_u32(bytes, &mut pos)?;
+        let mut functions = HashMap::new();
+        for _ in 0..function_count {
+            let name = take_string(bytes, &mut pos)?;
+            let source = take_string(bytes, &mut pos)?;
+            let body = match crate::parser::parse_input_quiet(&source) {
+                Ok(Some(entries)) => entries,
+                Ok(None) => Vec::new(),
+                Err(_) => return None,
+            };
+            functions.insert(name, body);
+        }
+
+        let alias_count = take_u32(bytes, &mut pos)?;
+        let mut aliases = HashMap::new();
+        for _ in 0..alias_count {
+            aliases.insert(take_string(bytes, &mut pos)?, take_string(bytes, &mut pos)?);
+        }
+
+        let positional_count = take_u32(bytes, &mut pos)?;
+        let mut positional_args = Vec::new();
+        for _ in 0..positional_count {
+            positional_args.push(take_string(bytes, &mut pos)?);
+        }
+
         let option_count = take_u32(bytes, &mut pos)?;
         let mut options = HashSet::new();
         for _ in 0..option_count {
             options.insert(take_string(bytes, &mut pos)?);
         }
+
         let assignment_count = take_u32(bytes, &mut pos)?;
         let mut assignments = Vec::new();
         for _ in 0..assignment_count {
             assignments.push((take_string(bytes, &mut pos)?, take_string(bytes, &mut pos)?));
         }
+
+        let status_end = pos.checked_add(4)?;
+        let last_status = i32::from_le_bytes(bytes.get(pos..status_end)?.try_into().ok()?);
+        pos = status_end;
+
+        let dir_count = take_u32(bytes, &mut pos)?;
+        let mut dir_stack = Vec::new();
+        for _ in 0..dir_count {
+            dir_stack.push(PathBuf::from(take_string(bytes, &mut pos)?));
+        }
+        let previous_dir = match bytes.get(pos)? {
+            0 => {
+                pos += 1;
+                None
+            }
+            1 => {
+                pos += 1;
+                Some(PathBuf::from(take_string(bytes, &mut pos)?))
+            }
+            _ => return None,
+        };
+
         if pos != bytes.len() {
             return None;
         }
+
         self.variables = variables;
+        self.scopes = scopes;
+        self.functions = functions;
+        self.aliases = aliases;
+        self.positional_args = positional_args;
         self.set_options = options;
+        self.last_status = last_status;
+        self.dir_stack = dir_stack;
+        self.previous_dir = previous_dir;
         Some(assignments)
     }
+}
+
+fn push_variables(out: &mut Vec<u8>, variables: &HashMap<String, Variable>) {
+    out.extend_from_slice(&(variables.len() as u32).to_le_bytes());
+    for (name, var) in variables {
+        let (values, is_array): (Vec<&String>, bool) = match &var.value {
+            VarValue::String(value) => (vec![value], false),
+            VarValue::Array(values) => (values.iter().collect(), true),
+        };
+        let flags = (is_array as u8)
+            | ((var.readonly as u8) << 1)
+            | ((var.integer as u8) << 2)
+            | ((var.exported as u8) << 3);
+        out.push(flags);
+        push_bytes(out, name.as_bytes());
+        out.extend_from_slice(&(values.len() as u32).to_le_bytes());
+        for value in values {
+            push_bytes(out, value.as_bytes());
+        }
+    }
+}
+
+fn take_variables(bytes: &[u8], pos: &mut usize) -> Option<HashMap<String, Variable>> {
+    let count = take_u32(bytes, pos)?;
+    let mut variables = HashMap::new();
+    for _ in 0..count {
+        let &flags = bytes.get(*pos)?;
+        *pos += 1;
+        let name = take_string(bytes, pos)?;
+        let value_count = take_u32(bytes, pos)?;
+        let mut values = Vec::new();
+        for _ in 0..value_count {
+            values.push(take_string(bytes, pos)?);
+        }
+        let value = if flags & 1 == 1 {
+            VarValue::Array(values)
+        } else {
+            VarValue::String(values.into_iter().next().unwrap_or_default())
+        };
+        variables.insert(
+            name,
+            Variable {
+                value,
+                readonly: flags & 2 != 0,
+                integer: flags & 4 != 0,
+                exported: flags & 8 != 0,
+            },
+        );
+    }
+    Some(variables)
 }
 
 pub enum ExecutionResult {
@@ -777,7 +900,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snapshot_round_trips_variables_and_options() {
+    fn snapshot_round_trips_the_inherited_shell_state() {
         let mut parent = ShellState::new();
         let mut flag = Variable::new_string("value".to_string());
         flag.integer = true;
@@ -787,6 +910,24 @@ mod tests {
             Variable::new_array(vec!["a".into(), "b".into()]),
         );
         parent.set_options.insert("errexit".to_string());
+
+        let mut local = HashMap::new();
+        local.insert(
+            "CERF_SNAPSHOT_LOCAL".to_string(),
+            Variable::new_string("scoped".to_string()),
+        );
+        parent.scopes.push(local);
+
+        let body = crate::parser::parse_pipeline("io.echo \"$1\"", &HashMap::new())
+            .expect("function body");
+        parent.functions.insert("snapshot_fn".to_string(), body);
+        parent
+            .aliases
+            .insert("snapshot_alias".to_string(), "io.echo".to_string());
+        parent.set_positional_parameters(&["one".to_string(), "two".to_string()]);
+        parent.last_status = 7;
+        parent.dir_stack.push(PathBuf::from("/tmp/one"));
+        parent.previous_dir = Some(PathBuf::from("/tmp/two"));
 
         let mut child = ShellState::new();
         let assignments = vec![("CERF_SNAPSHOT_TEST".into(), "override".into())];
@@ -802,7 +943,35 @@ mod tests {
             array.value,
             VarValue::Array(vec!["a".to_string(), "b".to_string()])
         );
+        assert_eq!(
+            child.get_var_string("CERF_SNAPSHOT_LOCAL").as_deref(),
+            Some("scoped")
+        );
+        assert!(child.functions.contains_key("snapshot_fn"));
+        assert_eq!(
+            child.aliases.get("snapshot_alias").map(String::as_str),
+            Some("io.echo")
+        );
+        assert_eq!(child.positional_args, vec!["one", "two"]);
+        assert_eq!(child.get_var_string("1").as_deref(), Some("one"));
         assert!(child.set_options.contains("errexit"));
+        assert_eq!(child.last_status, 7);
+        assert_eq!(child.dir_stack, vec![PathBuf::from("/tmp/one")]);
+        assert_eq!(child.previous_dir, Some(PathBuf::from("/tmp/two")));
+    }
+
+    #[test]
+    fn snapshot_rejects_malformed_and_incompatible_payloads() {
+        let parent = ShellState::new();
+        let mut child = ShellState::new();
         assert!(child.apply_snapshot(b"not a snapshot").is_none());
+
+        let mut incompatible = parent.snapshot(&[]);
+        incompatible[SNAPSHOT_MAGIC.len()] ^= 0xff;
+        assert!(child.apply_snapshot(&incompatible).is_none());
+
+        let mut truncated = parent.snapshot(&[]);
+        truncated.pop();
+        assert!(child.apply_snapshot(&truncated).is_none());
     }
 }
