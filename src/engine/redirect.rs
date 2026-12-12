@@ -95,34 +95,3 @@ pub fn touch_redirect_files(redirects: &[Redirect], state: &ShellState) -> Resul
     drop(prepare_redirects(redirects, state)?);
     Ok(())
 }
-
-/// Describe a redirect for display (`2>`, `2>&1`, …).
-pub fn format_redirect(redirect: &Redirect) -> String {
-    match redirect.kind {
-        RedirectKind::FdDup => format!("{}>&{}", redirect.fd, redirect.file),
-        RedirectKind::StdoutOverwrite => {
-            let operator = if redirect.fd == 1 {
-                ">".to_string()
-            } else {
-                format!("{}>", redirect.fd)
-            };
-            format!("{} {}", operator, redirect.file)
-        }
-        RedirectKind::StdoutAppend => {
-            let operator = if redirect.fd == 1 {
-                ">>".to_string()
-            } else {
-                format!("{}>>", redirect.fd)
-            };
-            format!("{} {}", operator, redirect.file)
-        }
-        RedirectKind::StdinFrom => {
-            let operator = if redirect.fd == 0 {
-                "<".to_string()
-            } else {
-                format!("{}<", redirect.fd)
-            };
-            format!("{} {}", operator, redirect.file)
-        }
-    }
-}

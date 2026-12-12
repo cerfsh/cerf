@@ -4,6 +4,7 @@ mod glob;
 pub mod job_control;
 pub mod path;
 mod redirect;
+mod script;
 pub mod state;
 
 // Re-export the public API so that external code (`main.rs`, `builtins/`)

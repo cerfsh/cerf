@@ -320,128 +320,16 @@ pub fn update_jobs(state: &mut ShellState) {
 }
 
 pub fn format_command(pipeline: &crate::parser::Pipeline) -> String {
-    pipeline
-        .commands
-        .iter()
-        .map(format_node_full)
-        .collect::<Vec<_>>()
-        .join(" | ")
-        + if pipeline.background { " &" } else { "" }
+    crate::engine::script::format_pipeline(pipeline)
 }
 
 pub fn format_node_full(node: &crate::parser::CommandNode) -> String {
-    match node {
-        crate::parser::CommandNode::Simple(s) => {
-            let mut parts = Vec::new();
-            for (key, value) in &s.assignments {
-                parts.push(format!("{}={}", key, quote_word(&value.value)));
-            }
-            if let Some(n) = &s.name {
-                parts.push(quote_word(n));
-            }
-            parts.extend(s.args.iter().map(|a| quote_word(&a.value)));
-            let mut rendered = parts.join(" ");
-            for redirect in &s.redirects {
-                rendered.push(' ');
-                rendered.push_str(&crate::engine::redirect::format_redirect(redirect));
-            }
-            rendered
-        }
-        crate::parser::CommandNode::If {
-            branches,
-            else_branch,
-            ..
-        } => {
-            let mut s = String::new();
-            for (i, (cond, body)) in branches.iter().enumerate() {
-                if i == 0 {
-                    s.push_str("if ");
-                } else {
-                    s.push_str(" elif ");
-                }
-                s.push_str(&format_list(cond));
-                s.push_str(" { ");
-                s.push_str(&format_list(body));
-                s.push_str(" }");
-            }
-            if let Some(else_b) = else_branch {
-                s.push_str(" else { ");
-                s.push_str(&format_list(else_b));
-                s.push_str(" }");
-            }
-            s
-        }
-        crate::parser::CommandNode::For {
-            var, items, body, ..
-        } => {
-            let mut s = format!("for {} in ", var);
-            s.push_str(
-                &items
-                    .iter()
-                    .map(|a| quote_word(&a.value))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            );
-            s.push_str(" { ");
-            s.push_str(&format_list(body));
-            s.push_str(" }");
-            s
-        }
-        crate::parser::CommandNode::While { cond, body, .. } => {
-            let mut s = "while ".to_string();
-            s.push_str(&format_list(cond));
-            s.push_str(" { ");
-            s.push_str(&format_list(body));
-            s.push_str(" }");
-            s
-        }
-        crate::parser::CommandNode::Loop { body, .. } => {
-            let mut s = "loop { ".to_string();
-            s.push_str(&format_list(body));
-            s.push_str(" }");
-            s
-        }
-        crate::parser::CommandNode::FuncDecl { name, body } => {
-            let mut s = format!("func {} {{ ", name);
-            s.push_str(&format_list(body));
-            s.push_str(" }");
-            s
-        }
-        crate::parser::CommandNode::Break => "break".to_string(),
-        crate::parser::CommandNode::Continue => "continue".to_string(),
-    }
+    crate::engine::script::format_node(node)
 }
 
-/// Quote a word so the rendered command is unambiguous (display only).
+/// Quote a word as literal data (display and function arguments).
 pub(crate) fn quote_word(word: &str) -> String {
-    if !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,^".contains(c))
-    {
-        return word.to_string();
-    }
-    format!("'{}'", word.replace('\'', "'\\''"))
-}
-
-fn format_list(entries: &[crate::parser::CommandEntry]) -> String {
-    let mut out = String::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if index > 0 {
-            // `entry.connector` describes the operator *preceding* this
-            // command, so it must be emitted before the command itself.
-            if let Some(conn) = entry.connector {
-                out.push_str(match conn {
-                    crate::parser::Connector::And => " && ",
-                    crate::parser::Connector::Or => " || ",
-                    crate::parser::Connector::Semi => " ; ",
-                    crate::parser::Connector::Amp => " & ",
-                });
-            }
-        }
-        out.push_str(&crate::engine::job_control::format_command(&entry.pipeline));
-    }
-    out
+    crate::engine::script::quote_word(word)
 }
 
 /// Mark a resumed job's stopped processes as running again.
