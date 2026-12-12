@@ -6,7 +6,7 @@ A **CodeTease** project. (CerfSh branch)
 
 ## Features
 
-- **POSIX-inspired:** Pipelines, redirections, and logic operators.
+- **POSIX-inspired:** Pipelines, redirections, logic operators, subshells, and command substitution.
 - **Control Flow:** `if`, `while`, `for`, `loop`, and function support.
 - **Cross-platform:** Native support for Windows and Unix-like systems.
 - **Interactive:** Command history, tab completion, and rich prompts.
@@ -60,6 +60,32 @@ func hello {
 }
 hello
 ```
+
+### Subshells and Command Substitution
+
+Parentheses run a command list in an isolated child. Command substitution
+`$(...)` captures a child's standard output, trims trailing newlines, and
+inserts it as data:
+
+```cerf
+# A subshell cannot change the parent's variables or directory
+X=parent
+(X=child; echo $X)      # child
+echo $X                 # parent
+
+(cd src; ls)            # directory change stays in the child
+
+# Capture output in arguments, assignments, redirects, or command names
+today=$(date +%F)
+echo "Today is $today"
+echo "Kernel: $(uname -s)"
+echo report > $(echo report.txt)
+```
+
+Unquoted substitution output remains one word and participates in globbing,
+matching Cerf's variable expansion; quote it to suppress globbing. Captured
+output is never re-parsed as syntax. Arithmetic expansion `$((...))` and
+legacy backtick substitution are not supported.
 
 ## Network Commands
 

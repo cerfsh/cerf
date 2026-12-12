@@ -16,6 +16,18 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Subshells `( list )` run a command list in an isolated child while
+  inheriting variables, functions, aliases, local scopes, positional
+  parameters, options, and the directory stack. State changes and `exit`
+  stay inside the child, and subshells work in pipelines, redirections,
+  background jobs, and nested combinations.
+- Command substitution `$(...)` captures a child's standard output in
+  arguments, assignments, redirect targets, loop items, and command names.
+  Bodies may span lines and nest, captured output is inserted as data with
+  trailing newlines removed, and assignment-only commands report the
+  substitution's status. Unquoted output stays one word and keeps glob
+  behavior; quoted output stays literal. Arithmetic expansion `$((...))`
+  and backtick substitution are rejected with syntax errors.
 - `net.req`, a full HTTP client with custom methods, repeatable request
   headers, text/file/stdin bodies, redirects, total and connect timeouts, TLS
   verification control, basic authentication, atomic file output, response
@@ -35,6 +47,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   center, and automatic numeric alignment, trims cells, draws header rules,
   and renders optional Unicode or ASCII borders. Input is buffered to measure
   columns before writing.
+
+### Fixed
+
+- In-process commands now expand their words before installing temporary
+  redirects, so diagnostics from command substitution use the shell's
+  standard error instead of the command's redirect target.
+- Background blocks, functions in pipelines, and other child scripts now
+  inherit the parent's full shell state instead of only exported environment
+  variables.
 
 ## [0.4.0] - 2026-12-06
 
