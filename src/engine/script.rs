@@ -127,6 +127,14 @@ pub fn format_node(node: &CommandNode) -> String {
             }
             rendered
         }
+        CommandNode::Subshell { body, redirects } => {
+            let mut rendered = format!("( {} )", format_list(body));
+            for redirect in redirects {
+                rendered.push(' ');
+                rendered.push_str(&format_redirect(redirect));
+            }
+            rendered
+        }
         CommandNode::Break => "break".to_string(),
         CommandNode::Continue => "continue".to_string(),
     }
@@ -330,6 +338,10 @@ mod tests {
             "io.echo hi > $(io.echo out.txt)",
             "$(io.echo io.echo) hi",
             "io.echo $(io.echo $(io.echo deep))",
+            "(io.echo hi)",
+            "(io.echo hi) > out.txt",
+            "(io.echo hi) | str.trim",
+            "( (io.echo nested) )",
         ] {
             round_trip(input);
         }

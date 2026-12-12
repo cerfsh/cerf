@@ -2710,3 +2710,124 @@ fn substitution_diagnostics_precede_in_process_redirects() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "inner-err\n");
     assert_eq!(std::fs::read_to_string(&path).expect("redirect file"), "");
 }
+
+#[test]
+fn subshell_isolates_shell_state_from_the_parent() {
+    let output = cerf()
+        .args([
+            "-c",
+            "X=parent; func f { io.echo function }; alias say=io.echo; \
+             (X=child; func g { io.echo local }; alias say=io.echo-local; \
+              io.echo $X; f); io.echo $X; f",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "child\nfunction\nparent\nfunction\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn subshell_inherits_unexported_state_and_does_not_leak_changes() {
+    let output = cerf()
+        .args([
+            "-c",
+            "X=unexported; func f { io.echo \"fn:$1\" }; (io.echo \"$X\"; f arg); \
+             (func only { io.echo only }; only); only",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "unexported\nfn:arg\nonly\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(127));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("command not found: only"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn subshell_isolates_the_working_directory() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    std::fs::create_dir(directory.path().join("sub")).expect("create subdirectory");
+    let output = cerf()
+        .args(["-c", "(dir.cd sub; dir.pwd); dir.pwd"])
+        .current_dir(directory.path())
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{stdout:?}");
+    assert!(lines[0].ends_with("sub"), "{stdout:?}");
+    assert_ne!(lines[0], lines[1], "{stdout:?}");
+}
+
+#[test]
+fn subshell_status_exit_and_continuation_follow_a_child() {
+    let failed = cerf()
+        .args(["-c", "(test.false)"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(failed.status.code(), Some(1));
+
+    let exited = cerf()
+        .args(["-c", "(sys.exit 7)"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(exited.status.code(), Some(7));
+
+    let continued = cerf()
+        .args(["-c", "(sys.exit 7); io.echo after"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&continued.stdout), "after\n");
+    assert_eq!(continued.status.code(), Some(0));
+}
+
+#[test]
+fn subshells_work_in_redirects_pipelines_and_nesting() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("out.txt");
+    let script = format!(
+        "(io.echo redirected) > '{}'; fs.cat '{}'; \
+         (io.echo piped) | str.trim; ((io.echo nested)); \
+         (io.echo \"$(io.echo substituted)\")",
+        path.display(),
+        path.display()
+    );
+    let output = cerf()
+        .args(["-c", &script])
+        .current_dir(directory.path())
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "redirected\npiped\nnested\nsubstituted\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn background_subshell_is_registered_and_isolated() {
+    let output = cerf()
+        .args(["-c", "X=parent; (X=child; io.echo $X) & wait; io.echo $X"])
+        .output()
+        .expect("run cerf");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[1] "), "{stdout:?}");
+    assert!(stdout.contains("child"), "{stdout:?}");
+    assert!(stdout.lines().any(|line| line == "parent"), "{stdout:?}");
+    assert_eq!(output.status.code(), Some(0));
+}

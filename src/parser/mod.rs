@@ -1056,6 +1056,68 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_subshell() {
+        let cmd = parse_line("(echo ok)").unwrap();
+        match cmd {
+            CommandNode::Subshell { body, .. } => {
+                assert_eq!(body.len(), 1);
+                assert_eq!(
+                    body[0].pipeline.commands[0].name().map(|n| n.as_str()),
+                    Some("echo")
+                );
+            }
+            _ => panic!("Expected Subshell node"),
+        }
+
+        let cmd = parse_line("( (echo nested) )").unwrap();
+        match cmd {
+            CommandNode::Subshell { body, .. } => match &body[0].pipeline.commands[0] {
+                CommandNode::Subshell { body, .. } => assert_eq!(body.len(), 1),
+                _ => panic!("Expected nested Subshell"),
+            },
+            _ => panic!("Expected Subshell node"),
+        }
+    }
+
+    #[test]
+    fn test_parse_subshell_redirects_and_pipelines() {
+        let vars = std::collections::HashMap::new();
+        let entries = parse_pipeline("(echo hi) > out.txt", &vars).unwrap();
+        match &entries[0].pipeline.commands[0] {
+            CommandNode::Subshell { redirects, .. } => {
+                assert_eq!(redirects.len(), 1);
+                assert_eq!(redirects[0].file.value, "out.txt");
+            }
+            _ => panic!("Expected Subshell node"),
+        }
+
+        let entries = parse_pipeline("(echo hi) | cat", &vars).unwrap();
+        assert_eq!(entries[0].pipeline.commands.len(), 2);
+        assert!(matches!(
+            entries[0].pipeline.commands[0],
+            CommandNode::Subshell { .. }
+        ));
+    }
+
+    #[test]
+    fn parentheses_are_literal_inside_words() {
+        let cmd = parse_line("echo foo(bar)").unwrap();
+        assert_eq!(arg_values(cmd.args()), vec!["foo(bar)"]);
+
+        let vars = std::collections::HashMap::new();
+        assert!(parse_pipeline("(echo hi", &vars).is_none());
+    }
+
+    #[test]
+    fn incomplete_detection_understands_subshells() {
+        assert!(is_incomplete("("));
+        assert!(is_incomplete("(echo hi"));
+        assert!(is_incomplete("(echo (nested)"));
+        assert!(!is_incomplete("(echo hi)"));
+        assert!(!is_incomplete("echo foo(bar)"));
+    }
+
+    #[test]
     fn test_join_continuations() {
         let input = "echo hello ,\nworld";
         let joined = join_continuations(input);

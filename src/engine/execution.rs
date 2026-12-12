@@ -902,6 +902,25 @@ fn execute_simple(
     }
 }
 
+// ── Subshell execution ────────────────────────────────────────────────────
+
+/// Run `( list )` in a child process with the parent's snapshot state.
+fn execute_subshell(
+    pipeline: &Pipeline,
+    body: &[CommandEntry],
+    redirects: &[crate::parser::Redirect],
+    state: &mut ShellState,
+) -> (ExecutionResult, i32) {
+    let script = crate::engine::script::format_list(body);
+    let (result, code) = execute_script_with_redirects(pipeline, &script, redirects, state);
+    let code = if pipeline.negated {
+        if code == 0 { 1 } else { 0 }
+    } else {
+        code
+    };
+    (result, code)
+}
+
 // ── Pipeline execution ────────────────────────────────────────────────────
 
 /// Execute a full pipeline (one or more commands connected by `|`).
@@ -930,6 +949,12 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
             }
             _ => None,
         };
+
+        // A subshell always runs in a child, foreground or background, so it
+        // never mutates the parent's variables, cwd, functions, or aliases.
+        if let crate::parser::CommandNode::Subshell { body, redirects } = node {
+            return execute_subshell(&pipeline, body, redirects, state);
+        }
 
         // `if … { … } &`, `for … &`, and `func f …; f &` must not run in the
         // foreground: a subshell performs the work and the job is registered
@@ -1016,6 +1041,7 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
                 | crate::parser::CommandNode::For { .. }
                 | crate::parser::CommandNode::While { .. }
                 | crate::parser::CommandNode::Loop { .. }
+                | crate::parser::CommandNode::Subshell { .. }
         );
 
         let (name, func_body) = match cmd {
@@ -1048,6 +1074,10 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
         // subshell script. Functions are serialized with their declaration.
         let script = if let Some(body) = &func_body {
             Some(function_call_script(&name, body, &args))
+        } else if let crate::parser::CommandNode::Subshell { body, .. } = cmd {
+            // This pipeline element is already an isolated child, so run the
+            // subshell body directly instead of spawning another child.
+            Some(crate::engine::script::format_list(body))
         } else if is_block {
             Some(crate::engine::job_control::format_node_full(cmd))
         } else {
@@ -1449,6 +1479,9 @@ fn execute_node(
     match node {
         crate::parser::CommandNode::Break => (ExecutionResult::Break, 0),
         crate::parser::CommandNode::Continue => (ExecutionResult::Continue, 0),
+        crate::parser::CommandNode::Subshell { body, redirects } => {
+            execute_subshell(pipeline, body, redirects, state)
+        }
         crate::parser::CommandNode::If {
             branches,
             else_branch,

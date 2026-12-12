@@ -607,8 +607,48 @@ fn parse_continue_command(input: &str) -> IResult<&str, CommandNode> {
     Ok((input, CommandNode::Continue))
 }
 
-/// Parse any command node (if, func, or simple).
+/// Parse a subshell `( list )` with optional trailing redirects.
+fn parse_subshell(input: &str) -> IResult<&str, CommandNode> {
+    let close = super::matching_paren(input, 0).ok_or_else(|| {
+        nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Char))
+    })?;
+    let body = &input[1..close];
+    let entries = if body.trim().is_empty() {
+        Vec::new()
+    } else {
+        let (rest, entries) = parse_command_list(body)?;
+        if !rest.trim().is_empty() {
+            return Err(nom::Err::Error(nom::error::Error::new(
+                body,
+                nom::error::ErrorKind::Tag,
+            )));
+        }
+        entries
+    };
+
+    let mut rest = &input[close + 1..];
+    let mut redirects = Vec::new();
+    while let Ok((new_rest, redirect)) = parse_redirect(rest) {
+        redirects.push(redirect);
+        rest = new_rest;
+    }
+
+    Ok((
+        rest,
+        CommandNode::Subshell {
+            body: entries,
+            redirects,
+        },
+    ))
+}
+
+/// Parse any command node (if, func, subshell, or simple).
 pub fn parse_command_node(input: &str) -> IResult<&str, CommandNode> {
+    // A leading `(` is a hard subshell error when unmatched; falling back to
+    // the simple-command parser would turn it into a literal command name.
+    if input.starts_with('(') {
+        return parse_subshell(input);
+    }
     alt((
         parse_if_command,
         parse_func_decl,

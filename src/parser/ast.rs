@@ -119,6 +119,11 @@ pub enum CommandNode {
         body: Vec<CommandEntry>,
         redirects: Vec<Redirect>,
     },
+    /// `( list )` — run the body in an isolated child process.
+    Subshell {
+        body: Vec<CommandEntry>,
+        redirects: Vec<Redirect>,
+    },
     Break,
     Continue,
 }
@@ -146,6 +151,7 @@ impl CommandNode {
             Self::For { redirects, .. } => redirects,
             Self::While { redirects, .. } => redirects,
             Self::Loop { redirects, .. } => redirects,
+            Self::Subshell { redirects, .. } => redirects,
             _ => &[],
         }
     }
