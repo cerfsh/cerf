@@ -253,6 +253,35 @@ fn skip_leading_comments(input: &str) -> &str {
     }
 }
 
+/// Parse an entire input line without writing diagnostics.
+///
+/// Returns `Ok(None)` when the input is empty or comment-only and `Ok(Some)`
+/// with at least one entry otherwise. `Err` carries the diagnostic text that
+/// [`parse_input`] prints.
+pub(crate) fn parse_input_quiet(input: &str) -> Result<Option<Vec<CommandEntry>>, String> {
+    let preprocessed = join_continuations(&strip_comments(input));
+    let s = skip_leading_comments(&preprocessed).trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+
+    validate_braced_expansions(s)?;
+
+    match combinators::parse_command_list(s) {
+        Ok((rem, entries)) => {
+            if !rem.trim().is_empty() {
+                return Err(format!("near unexpected token '{}'", rem.trim()));
+            }
+            if entries.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(entries))
+            }
+        }
+        Err(_) => Err("incomplete or invalid command".to_string()),
+    }
+}
+
 /// Parse an entire input line into a list of [`CommandEntry`] items.
 ///
 /// Returns `None` if the line is empty or a comment.
@@ -266,31 +295,10 @@ pub fn parse_input(
     input: &str,
     _shell_vars: &std::collections::HashMap<String, crate::engine::state::Variable>,
 ) -> Option<Vec<CommandEntry>> {
-    let preprocessed = join_continuations(&strip_comments(input));
-    let s = skip_leading_comments(&preprocessed).trim();
-    if s.is_empty() {
-        return None;
-    }
-
-    if let Err(message) = validate_braced_expansions(s) {
-        eprintln!("cerf: syntax error: {}", message);
-        return None;
-    }
-
-    match combinators::parse_command_list(s) {
-        Ok((rem, entries)) => {
-            if !rem.trim().is_empty() {
-                eprintln!("cerf: syntax error near unexpected token '{}'", rem.trim());
-                return None;
-            }
-            if entries.is_empty() {
-                None
-            } else {
-                Some(entries)
-            }
-        }
-        Err(_) => {
-            eprintln!("cerf: syntax error: incomplete or invalid command");
+    match parse_input_quiet(input) {
+        Ok(entries) => entries,
+        Err(message) => {
+            eprintln!("cerf: syntax error: {}", message);
             None
         }
     }
@@ -910,5 +918,13 @@ mod tests {
         let input = "echo hello\necho world";
         let entries = parse_pipeline(input, &vars).unwrap();
         assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn quiet_parse_returns_diagnostics_instead_of_printing() {
+        assert!(parse_input_quiet("echo ${HOME").is_err());
+        assert!(parse_input_quiet("|").is_err());
+        assert!(parse_input_quiet("echo hello").unwrap().is_some());
+        assert!(parse_input_quiet("# comment").unwrap().is_none());
     }
 }
