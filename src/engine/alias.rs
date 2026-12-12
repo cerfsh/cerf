@@ -19,7 +19,7 @@ pub fn expand_alias(cmd: &mut CommandNode, aliases: &HashMap<String, String>) ->
     };
 
     let name = match simple.name.as_ref() {
-        Some(n) => n,
+        Some(n) => &n.value,
         None => return false,
     };
     if let Some(value) = aliases.get(name) {
@@ -28,7 +28,7 @@ pub fn expand_alias(cmd: &mut CommandNode, aliases: &HashMap<String, String>) ->
         if tokens.is_empty() {
             return false;
         }
-        simple.name = Some(tokens[0].clone());
+        simple.name = Some(Arg::plain(tokens[0].clone()));
         let mut new_args: Vec<Arg> = tokens[1..].iter().map(Arg::plain).collect();
         new_args.append(&mut simple.args);
         simple.args = new_args;

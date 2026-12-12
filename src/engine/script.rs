@@ -46,7 +46,7 @@ pub fn format_node(node: &CommandNode) -> String {
                 parts.push(format!("{}={}", name, format_arg(value)));
             }
             if let Some(name) = &simple.name {
-                parts.push(quote_word(name));
+                parts.push(format_arg(name));
             }
             parts.extend(simple.args.iter().map(format_arg));
             let mut rendered = parts.join(" ");
@@ -142,17 +142,57 @@ pub fn format_arg(arg: &Arg) -> String {
     }
 
     let mut rendered = String::new();
-    for part in &arg.parts {
+    let mut index = 0;
+    while index < arg.parts.len() {
+        let part = &arg.parts[index];
+
+        // Group adjacent expansion-protected words and quoted substitutions
+        // into one double-quoted construct so the reparsed word keeps the same
+        // `quoted` flag as well as the same part metadata.
+        let starts_double = match &part.command {
+            Some(_) => !part.glob,
+            None => part.expand && !part.glob && !part.text.is_empty(),
+        };
+        if starts_double {
+            rendered.push('"');
+            while index < arg.parts.len() {
+                let next = &arg.parts[index];
+                if let Some(body) = &next.command {
+                    if next.glob {
+                        break;
+                    }
+                    rendered.push_str("$(");
+                    rendered.push_str(&format_list(body));
+                    rendered.push(')');
+                    index += 1;
+                } else if next.expand && !next.glob {
+                    rendered.push_str(&double_quote_content(&next.text));
+                    index += 1;
+                } else {
+                    break;
+                }
+            }
+            rendered.push('"');
+            continue;
+        }
+
+        if let Some(body) = &part.command {
+            rendered.push_str("$(");
+            rendered.push_str(&format_list(body));
+            rendered.push(')');
+            index += 1;
+            continue;
+        }
         if part.text.is_empty() {
+            index += 1;
             continue;
         }
         if !part.expand {
             rendered.push_str(&single_quote(&part.text));
-        } else if part.glob {
-            rendered.push_str(&raw_text(&part.text));
         } else {
-            rendered.push_str(&double_quote(&part.text));
+            rendered.push_str(&raw_text(&part.text));
         }
+        index += 1;
     }
 
     if rendered.is_empty() {
@@ -164,7 +204,7 @@ pub fn format_arg(arg: &Arg) -> String {
 
 pub fn format_redirect(redirect: &Redirect) -> String {
     if redirect.kind == RedirectKind::FdDup {
-        return format!("{}>&{}", redirect.fd, redirect.file);
+        return format!("{}>&{}", redirect.fd, redirect.file.value);
     }
     let operator = match redirect.kind {
         RedirectKind::StdoutOverwrite => {
@@ -190,7 +230,7 @@ pub fn format_redirect(redirect: &Redirect) -> String {
         }
         RedirectKind::FdDup => unreachable!(),
     };
-    format!("{} {}", operator, quote_word(&redirect.file))
+    format!("{} {}", operator, format_arg(&redirect.file))
 }
 
 /// Quote a literal word so the rendered command is unambiguous.
@@ -209,9 +249,8 @@ fn single_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-fn double_quote(text: &str) -> String {
-    let mut quoted = String::with_capacity(text.len() + 2);
-    quoted.push('"');
+fn double_quote_content(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
             '\\' | '"' => {
@@ -221,7 +260,6 @@ fn double_quote(text: &str) -> String {
             _ => quoted.push(ch),
         }
     }
-    quoted.push('"');
     quoted
 }
 
@@ -284,6 +322,14 @@ mod tests {
             "while test.false { io.echo never }",
             "loop { break }",
             "func f { io.echo \"$1\" }; f hi",
+            "io.echo $(io.echo hi)",
+            "io.echo \"a$(io.echo b)c\"",
+            "io.echo pre$(io.echo hi)post",
+            "io.echo \"$(io.echo 'a b')\"",
+            "X=$(io.echo x) io.echo $X",
+            "io.echo hi > $(io.echo out.txt)",
+            "$(io.echo io.echo) hi",
+            "io.echo $(io.echo $(io.echo deep))",
         ] {
             round_trip(input);
         }

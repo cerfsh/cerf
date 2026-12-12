@@ -14,6 +14,29 @@ pub struct WordPart {
     pub text: String,
     pub expand: bool,
     pub glob: bool,
+    /// Commands to run when this part is a `$(...)` substitution. The captured
+    /// output replaces `text` at execution time.
+    pub command: Option<Vec<CommandEntry>>,
+}
+
+impl WordPart {
+    pub fn text(text: impl Into<String>, expand: bool, glob: bool) -> Self {
+        Self {
+            text: text.into(),
+            expand,
+            glob,
+            command: None,
+        }
+    }
+
+    pub fn substitution(body: Vec<CommandEntry>, glob: bool) -> Self {
+        Self {
+            text: "$()".to_string(),
+            expand: true,
+            glob,
+            command: Some(body),
+        }
+    }
 }
 
 /// A single shell argument with quoting metadata.
@@ -64,7 +87,7 @@ pub fn arg_values(args: &[Arg]) -> Vec<&str> {
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct SimpleCommand {
     pub assignments: Vec<(String, Arg)>,
-    pub name: Option<String>,
+    pub name: Option<Arg>,
     pub args: Vec<Arg>,
     pub redirects: Vec<Redirect>,
 }
@@ -104,7 +127,7 @@ impl CommandNode {
     #[cfg(test)]
     pub fn name(&self) -> Option<&String> {
         match self {
-            Self::Simple(s) => s.name.as_ref(),
+            Self::Simple(s) => s.name.as_ref().map(|arg| &arg.value),
             _ => None,
         }
     }
@@ -154,7 +177,8 @@ pub struct Redirect {
     /// Descriptor being redirected (1 for a bare `>`, 0 for a bare `<`).
     pub fd: i32,
     pub kind: RedirectKind,
-    pub file: String,
+    /// Target word. Descriptor duplications store the target number here.
+    pub file: Arg,
 }
 
 /// A pipeline is one or more commands connected by `|`.

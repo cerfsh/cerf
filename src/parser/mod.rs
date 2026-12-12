@@ -9,7 +9,7 @@ pub use ast::{
     WordPart,
 };
 pub use combinators::is_reserved_word;
-pub use expand::{expand_arg_in_state, expand_vars_in_state, has_unquoted_tilde_prefix};
+pub use expand::{expand_vars_in_state, has_unquoted_tilde_prefix};
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -32,6 +32,201 @@ pub fn join_continuations(input: &str) -> String {
         result.push('\n');
     }
     result.trim_end_matches('\n').to_string()
+}
+
+/// Find the byte index of the `)` matching the `(` at `open`.
+///
+/// The scan understands nested parentheses, quotes, backslash escapes, and
+/// comments, so `$(echo "$(date)")` and `$(echo ')')` close at the right
+/// place. Returns `None` when the group is not closed.
+pub(crate) fn matching_paren(input: &str, open: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    if bytes.get(open) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut index = open;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut at_word_start = true;
+
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if escaped {
+            escaped = false;
+            index += 1;
+            at_word_start = false;
+            continue;
+        }
+        if in_single {
+            if byte == b'\'' {
+                in_single = false;
+            }
+            index += 1;
+            continue;
+        }
+        if in_double {
+            match byte {
+                b'\\' => {
+                    escaped = true;
+                    index += 1;
+                }
+                b'"' => {
+                    in_double = false;
+                    index += 1;
+                }
+                b'$' if bytes.get(index + 1) == Some(&b'(') => {
+                    let close = matching_paren(input, index + 1)?;
+                    index = close + 1;
+                }
+                _ => index += 1,
+            }
+            continue;
+        }
+
+        match byte {
+            b'\\' => {
+                escaped = true;
+                index += 1;
+                at_word_start = false;
+            }
+            b'\'' => {
+                in_single = true;
+                index += 1;
+                at_word_start = false;
+            }
+            b'"' => {
+                in_double = true;
+                index += 1;
+                at_word_start = false;
+            }
+            b'#' if at_word_start => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                at_word_start = true;
+            }
+            b'(' => {
+                depth += 1;
+                index += 1;
+                at_word_start = true;
+            }
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+                index += 1;
+                at_word_start = true;
+            }
+            b'\n' | b' ' | b'\t' | b'\r' | b';' | b'&' | b'|' => {
+                at_word_start = true;
+                index += 1;
+            }
+            _ => {
+                at_word_start = false;
+                index += 1;
+            }
+        }
+    }
+
+    None
+}
+
+/// True when an unquoted `$(` or a command-position `(` is still open.
+fn has_unclosed_parenthesis(input: &str) -> bool {
+    let bytes = input.as_bytes();
+    let mut index = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut at_word_start = true;
+
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if escaped {
+            escaped = false;
+            index += 1;
+            at_word_start = false;
+            continue;
+        }
+        if in_single {
+            if byte == b'\'' {
+                in_single = false;
+            }
+            index += 1;
+            continue;
+        }
+        if in_double {
+            match byte {
+                b'\\' => {
+                    escaped = true;
+                    index += 1;
+                }
+                b'"' => {
+                    in_double = false;
+                    index += 1;
+                }
+                b'$' if bytes.get(index + 1) == Some(&b'(') => {
+                    match matching_paren(input, index + 1) {
+                        Some(close) => index = close + 1,
+                        None => return true,
+                    }
+                }
+                _ => index += 1,
+            }
+            continue;
+        }
+
+        match byte {
+            b'\\' => {
+                escaped = true;
+                index += 1;
+                at_word_start = false;
+            }
+            b'\'' => {
+                in_single = true;
+                index += 1;
+                at_word_start = false;
+            }
+            b'"' => {
+                in_double = true;
+                index += 1;
+                at_word_start = false;
+            }
+            b'#' if at_word_start => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                at_word_start = true;
+            }
+            b'$' if bytes.get(index + 1) == Some(&b'(') => {
+                match matching_paren(input, index + 1) {
+                    Some(close) => index = close + 1,
+                    None => return true,
+                }
+                at_word_start = false;
+            }
+            b'(' if at_word_start => {
+                match matching_paren(input, index) {
+                    Some(close) => index = close + 1,
+                    None => return true,
+                }
+                at_word_start = false;
+            }
+            b'\n' | b' ' | b'\t' | b'\r' | b';' | b'&' | b'|' => {
+                at_word_start = true;
+                index += 1;
+            }
+            _ => {
+                at_word_start = false;
+                index += 1;
+            }
+        }
+    }
+
+    false
 }
 
 /// Check whether the input looks incomplete and the shell should keep
@@ -59,7 +254,12 @@ pub fn is_incomplete(input: &str) -> bool {
         return true;
     }
 
-    // 3. Unbalanced braces (skip characters inside quotes). A `#` only starts
+    // 3. An open subshell or command substitution needs the rest of its body.
+    if has_unclosed_parenthesis(s) {
+        return true;
+    }
+
+    // 4. Unbalanced braces (skip characters inside quotes). A `#` only starts
     // a comment at a word boundary, so `a#b` keeps its literal `#`.
     let mut depth: i32 = 0;
     let mut chars = s.chars().peekable();
@@ -155,6 +355,45 @@ fn validate_braced_expansions(input: &str) -> Result<(), String> {
                 }
                 if !closed {
                     return Err("bad substitution: missing '}'".to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Ok(())
+}
+
+/// Reject syntax this shell deliberately does not implement.
+///
+/// Backticks and arithmetic expansion are checked before parsing so they fail
+/// with a clear diagnostic instead of being misread as literal text or a
+/// nested subshell.
+fn validate_unsupported_syntax(input: &str) -> Result<(), String> {
+    let mut chars = input.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+
+    while let Some(ch) = chars.next() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if !in_single => escaped = true,
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '`' if !in_single => {
+                return Err(
+                    "backtick command substitution is not supported; use $(...)".to_string()
+                );
+            }
+            '$' if !in_single && chars.peek() == Some(&'(') => {
+                let mut lookahead = chars.clone();
+                lookahead.next();
+                if lookahead.peek() == Some(&'(') {
+                    return Err("arithmetic expansion is not supported".to_string());
                 }
             }
             _ => {}
@@ -266,6 +505,7 @@ pub(crate) fn parse_input_quiet(input: &str) -> Result<Option<Vec<CommandEntry>>
     }
 
     validate_braced_expansions(s)?;
+    validate_unsupported_syntax(s)?;
 
     match combinators::parse_command_list(s) {
         Ok((rem, entries)) => {
@@ -580,7 +820,7 @@ mod tests {
         assert_eq!(arg_values(cmd.args()), vec!["hi"]);
         assert_eq!(cmd.redirects().len(), 1);
         assert_eq!(cmd.redirects()[0].kind, RedirectKind::StdoutOverwrite);
-        assert_eq!(cmd.redirects()[0].file, "out.txt");
+        assert_eq!(cmd.redirects()[0].file.value, "out.txt");
     }
 
     #[test]
@@ -590,7 +830,7 @@ mod tests {
         let cmd = &entries[0].pipeline.commands[0];
         assert_eq!(cmd.redirects().len(), 1);
         assert_eq!(cmd.redirects()[0].kind, RedirectKind::StdoutAppend);
-        assert_eq!(cmd.redirects()[0].file, "out.txt");
+        assert_eq!(cmd.redirects()[0].file.value, "out.txt");
     }
 
     #[test]
@@ -600,10 +840,10 @@ mod tests {
         assert_eq!(redirects.len(), 2);
         assert_eq!(redirects[0].fd, 2);
         assert_eq!(redirects[0].kind, RedirectKind::StdoutOverwrite);
-        assert_eq!(redirects[0].file, "err.txt");
+        assert_eq!(redirects[0].file.value, "err.txt");
         assert_eq!(redirects[1].fd, 2);
         assert_eq!(redirects[1].kind, RedirectKind::FdDup);
-        assert_eq!(redirects[1].file, "1");
+        assert_eq!(redirects[1].file.value, "1");
 
         // A space between the number and `>` keeps the number as an argument.
         let cmd = parse_line("echo 2 >out.txt").unwrap();
@@ -619,7 +859,7 @@ mod tests {
         assert_eq!(cmd.name().map(|n| n.as_str()), Some("sort"));
         assert_eq!(cmd.redirects().len(), 1);
         assert_eq!(cmd.redirects()[0].kind, RedirectKind::StdinFrom);
-        assert_eq!(cmd.redirects()[0].file, "in.txt");
+        assert_eq!(cmd.redirects()[0].file.value, "in.txt");
     }
 
     #[test]
@@ -918,6 +1158,120 @@ mod tests {
         let input = "echo hello\necho world";
         let entries = parse_pipeline(input, &vars).unwrap();
         assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn parses_command_substitution_in_arguments_and_assignments() {
+        let cmd = parse_line("echo $(echo hi)").unwrap();
+        let arg = &cmd.args()[0];
+        let part = arg.parts.first().expect("word part");
+        let body = part.command.as_ref().expect("substitution body");
+        assert_eq!(
+            body[0].pipeline.commands[0]
+                .name()
+                .map(|name| name.as_str()),
+            Some("echo")
+        );
+        assert_eq!(arg_values(body[0].pipeline.commands[0].args()), vec!["hi"]);
+
+        let cmd = parse_line("echo \"a$(echo b)c\"").unwrap();
+        let parts = &cmd.args()[0].parts;
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].text, "a");
+        assert!(parts[1].command.is_some());
+        assert_eq!(parts[2].text, "c");
+        assert!(parts.iter().take(2).all(|part| !part.glob));
+        assert!(parts[1].command.is_some());
+
+        let cmd = parse_line("X=$(echo value)").unwrap();
+        assert!(cmd.assignments()[0].1.parts[0].command.is_some());
+    }
+
+    #[test]
+    fn parses_command_substitution_in_names_and_redirects() {
+        let cmd = parse_line("$(echo io.echo) hi").unwrap();
+        let name = cmd.name().expect("command name");
+        assert_eq!(name, "$()");
+        match &cmd {
+            CommandNode::Simple(simple) => {
+                assert!(simple.name.as_ref().unwrap().parts[0].command.is_some());
+            }
+            _ => panic!("expected simple command"),
+        }
+
+        let cmd = parse_line("echo hi > $(echo out.txt)").unwrap();
+        assert!(cmd.redirects()[0].file.parts[0].command.is_some());
+    }
+
+    #[test]
+    fn quoted_and_escaped_substitutions_stay_literal() {
+        let cmd = parse_line("echo '$(echo hi)'").unwrap();
+        assert_eq!(arg_values(cmd.args()), vec!["$(echo hi)"]);
+        assert!(
+            cmd.args()[0]
+                .parts
+                .iter()
+                .all(|part| part.command.is_none())
+        );
+
+        let cmd = parse_line("echo \\$(echo)").unwrap();
+        assert_eq!(arg_values(cmd.args()), vec!["$(echo)"]);
+        assert!(
+            cmd.args()[0]
+                .parts
+                .iter()
+                .all(|part| part.command.is_none())
+        );
+    }
+
+    #[test]
+    fn rejects_arithmetic_and_backtick_substitution() {
+        let vars = std::collections::HashMap::new();
+        assert!(parse_pipeline("echo $((1 + 2))", &vars).is_none());
+        assert!(parse_pipeline("echo `date`", &vars).is_none());
+        // Quoted or escaped forms are ordinary data.
+        assert!(parse_pipeline("echo '$((1 + 2))'", &vars).is_some());
+        assert!(parse_pipeline("echo \\$((1 + 2))", &vars).is_some());
+        assert!(parse_pipeline("echo '`date`'", &vars).is_some());
+        assert!(parse_pipeline("echo \\`date\\`", &vars).is_some());
+    }
+
+    #[test]
+    fn command_substitution_nests_and_spans_lines() {
+        let cmd = parse_line("echo $(echo $(echo deep))").unwrap();
+        let body = cmd.args()[0].parts[0].command.as_ref().expect("outer body");
+        let inner = body[0].pipeline.commands[0].args()[0].parts[0]
+            .command
+            .as_ref()
+            .expect("inner body");
+        assert_eq!(
+            inner[0].pipeline.commands[0]
+                .name()
+                .map(|name| name.as_str()),
+            Some("echo")
+        );
+        assert_eq!(
+            arg_values(inner[0].pipeline.commands[0].args()),
+            vec!["deep"]
+        );
+
+        let vars = std::collections::HashMap::new();
+        let entries = parse_pipeline("echo $(echo one\necho two)", &vars).unwrap();
+        let body = entries[0].pipeline.commands[0].args()[0].parts[0]
+            .command
+            .as_ref()
+            .expect("body");
+        assert_eq!(body.len(), 2);
+    }
+
+    #[test]
+    fn incomplete_detection_understands_substitution_groups() {
+        assert!(is_incomplete("echo $("));
+        assert!(is_incomplete("echo $(echo hi"));
+        assert!(is_incomplete("echo \"$(echo hi\""));
+        assert!(!is_incomplete("echo $(echo hi)"));
+        assert!(!is_incomplete("echo \\$(literal"));
+        assert!(!is_incomplete("echo '$(literal'"));
     }
 
     #[test]

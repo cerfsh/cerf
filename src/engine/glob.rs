@@ -133,11 +133,7 @@ mod tests {
     use crate::parser::WordPart;
 
     fn part(text: &str, glob: bool) -> WordPart {
-        WordPart {
-            text: text.to_string(),
-            expand: true,
-            glob,
-        }
+        WordPart::text(text, true, glob)
     }
 
     #[test]

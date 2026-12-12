@@ -2550,3 +2550,163 @@ fn format_commands_report_usage_errors() {
         assert!(stderr.contains("cerf: fmt."), "{script}: {stderr}");
     }
 }
+
+#[test]
+fn command_substitution_captures_output_and_trims_trailing_newlines() {
+    for (script, expected) in [
+        ("io.echo \"$(io.echo hello)\"", "hello\n"),
+        ("io.echo \"[$(printf 'a\\n\\n')]\"", "[a]\n"),
+        ("io.echo \"outer$(io.echo inner)end\"", "outerinnerend\n"),
+        ("io.echo \"$(io.echo \"$(io.echo deep)\")\"", "deep\n"),
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{script}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(0), "{script}");
+    }
+}
+
+#[test]
+fn command_substitution_inherits_unexported_shell_state() {
+    let output = cerf()
+        .args([
+            "-c",
+            "X=unexported; func greet { io.echo \"hi $1\" }; alias say=io.echo; \
+             io.echo \"[$(greet $X)]\"; io.echo \"$(say alias)\"; \
+             set -- one two; io.echo \"$(io.echo \"$1-$2\")\"",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[hi unexported]\nalias\none-two\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn command_substitution_output_is_data_not_syntax() {
+    for (script, expected) in [
+        ("io.echo \"$(io.echo '$HOME')\"", "$HOME\n"),
+        (
+            "io.echo \"$(io.echo '$(io.echo should-not-run)')\"",
+            "$(io.echo should-not-run)\n",
+        ),
+        ("io.echo '$(io.echo literal)'", "$(io.echo literal)\n"),
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{script}"
+        );
+        assert_eq!(output.status.code(), Some(0), "{script}");
+    }
+}
+
+#[test]
+fn command_substitution_stays_one_word_and_globs_only_when_unquoted() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    std::fs::write(directory.path().join("a.rs"), "").expect("write a.rs");
+    std::fs::write(directory.path().join("b.rs"), "").expect("write b.rs");
+
+    let script = "for x in $(io.echo \"a b\") { io.echo \"[$x]\" }; \
+                  io.echo $(io.echo '*.rs'); io.echo \"$(io.echo '*.rs')\"";
+    let output = cerf()
+        .args(["-c", script])
+        .current_dir(directory.path())
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[a b]\na.rs b.rs\n*.rs\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn command_substitution_works_in_names_assignments_and_redirects() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let output = cerf()
+        .args([
+            "-c",
+            "$(io.echo io.echo) name; X=$(io.echo value); io.echo \"[$X]\"; \
+             io.echo redirect > $(io.echo out.txt); fs.cat out.txt",
+        ])
+        .current_dir(directory.path())
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "name\n[value]\nredirect\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn assignment_only_status_comes_from_the_last_substitution() {
+    let failed = cerf()
+        .args(["-c", "X=$(test.false)"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(failed.status.code(), Some(1));
+
+    let succeeded = cerf()
+        .args(["-c", "X=$(test.true)"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(succeeded.status.code(), Some(0));
+
+    let outer = cerf()
+        .args(["-c", "io.echo $(test.false)"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(outer.status.code(), Some(0));
+}
+
+#[test]
+fn command_substitution_rejects_arithmetic_backticks_and_unclosed_groups() {
+    for script in [
+        "io.echo $((1 + 2))",
+        "io.echo `date`",
+        "io.echo $(io.echo hi",
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(output.status.code(), Some(2), "{script}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("syntax error"),
+            "{script}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn substitution_diagnostics_precede_in_process_redirects() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("err.txt");
+    let script = format!(
+        "io.echo \"$(io.echo inner-err >&2)\" 2> '{}'",
+        path.display()
+    );
+    let output = cerf()
+        .args(["-c", &script])
+        .current_dir(directory.path())
+        .output()
+        .expect("run cerf");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "\n");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "inner-err\n");
+    assert_eq!(std::fs::read_to_string(&path).expect("redirect file"), "");
+}

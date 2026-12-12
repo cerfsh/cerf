@@ -17,12 +17,10 @@ use super::ast::{
 /// Append `ch` to `parts`, coalescing runs that share the same flags.
 fn push_part(parts: &mut Vec<WordPart>, ch: char, expand: bool, glob: bool) {
     match parts.last_mut() {
-        Some(part) if part.expand == expand && part.glob == glob => part.text.push(ch),
-        _ => parts.push(WordPart {
-            text: ch.to_string(),
-            expand,
-            glob,
-        }),
+        Some(part) if part.command.is_none() && part.expand == expand && part.glob == glob => {
+            part.text.push(ch)
+        }
+        _ => parts.push(WordPart::text(ch.to_string(), expand, glob)),
     }
 }
 
@@ -31,12 +29,19 @@ fn push_str_part(parts: &mut Vec<WordPart>, text: &str, expand: bool, glob: bool
         return;
     }
     match parts.last_mut() {
-        Some(part) if part.expand == expand && part.glob == glob => part.text.push_str(text),
-        _ => parts.push(WordPart {
-            text: text.to_string(),
-            expand,
-            glob,
-        }),
+        Some(part) if part.command.is_none() && part.expand == expand && part.glob == glob => {
+            part.text.push_str(text)
+        }
+        _ => parts.push(WordPart::text(text.to_string(), expand, glob)),
+    }
+}
+
+/// Append a part without flattening its command-substitution metadata.
+fn push_word_part(parts: &mut Vec<WordPart>, part: WordPart) {
+    if part.command.is_some() {
+        parts.push(part);
+    } else {
+        push_str_part(parts, &part.text, part.expand, part.glob);
     }
 }
 
@@ -60,6 +65,12 @@ fn parse_double_quoted(input: &str) -> IResult<&str, Vec<WordPart>> {
         }
         if let Some(after) = rest.strip_prefix('"') {
             return Ok((after, parts));
+        }
+        if rest.starts_with("$(") {
+            let (after, part) = parse_substitution_part(rest, false)?;
+            parts.push(part);
+            rest = after;
+            continue;
         }
         if let Some(after) = rest.strip_prefix('\\') {
             let mut chars = after.chars();
@@ -98,13 +109,37 @@ fn parse_single_quoted(input: &str) -> IResult<&str, Vec<WordPart>> {
     let parts = if content.is_empty() {
         Vec::new()
     } else {
-        vec![WordPart {
-            text: content.to_string(),
-            expand: false,
-            glob: false,
-        }]
+        vec![WordPart::text(content, false, false)]
     };
     Ok((&rest[end + 1..], parts))
+}
+
+/// Parse `$(...)` into a word part. `glob` records whether the substitution
+/// appeared outside quotes.
+fn parse_substitution_part(input: &str, glob: bool) -> IResult<&str, WordPart> {
+    if !input.starts_with("$(") {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Tag,
+        )));
+    }
+    let close = super::matching_paren(input, 1).ok_or_else(|| {
+        nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Char))
+    })?;
+    let body = &input[2..close];
+    let entries = if body.trim().is_empty() {
+        Vec::new()
+    } else {
+        let (rest, entries) = parse_command_list(body)?;
+        if !rest.trim().is_empty() {
+            return Err(nom::Err::Error(nom::error::Error::new(
+                body,
+                nom::error::ErrorKind::Tag,
+            )));
+        }
+        entries
+    };
+    Ok((&input[close + 1..], WordPart::substitution(entries, glob)))
 }
 
 const UNQUOTED_STOP: &[char] = &[' ', '\t', '\r', '\n', '"', '\'', ';', '&', '|', '>', '<'];
@@ -120,6 +155,9 @@ fn parse_unquoted(input: &str) -> IResult<&str, Vec<WordPart>> {
 
     while let Some(ch) = rest.chars().next() {
         if UNQUOTED_STOP.contains(&ch) {
+            break;
+        }
+        if ch == '$' && rest.as_bytes().get(1) == Some(&b'(') {
             break;
         }
         if ch == '\\' {
@@ -163,6 +201,10 @@ fn parse_piece(input: &str) -> IResult<&str, Piece> {
     alt((
         nom::combinator::map(parse_double_quoted, |parts| (parts, true)),
         nom::combinator::map(parse_single_quoted, |parts| (parts, true)),
+        nom::combinator::map(
+            |input| parse_substitution_part(input, true),
+            |part| (vec![part], false),
+        ),
         nom::combinator::map(parse_unquoted, |parts| (parts, false)),
     ))
     .parse(input)
@@ -190,7 +232,7 @@ pub fn parse_arg(input: &str) -> IResult<&str, Arg> {
     // Greedily consume further adjacent segments (no whitespace between them).
     while let Ok((after, piece)) = parse_piece(rest) {
         for part in piece.0 {
-            push_str_part(&mut parts, &part.text, part.expand, part.glob);
+            push_word_part(&mut parts, part);
         }
         constructs += 1;
         rest = after;
@@ -201,11 +243,9 @@ pub fn parse_arg(input: &str) -> IResult<&str, Arg> {
     Ok((rest, Arg::from_parts(parts, quoted)))
 }
 
-/// Parse one "word" as a plain `String` (used for redirect targets where
-/// quoting metadata is irrelevant).
-pub fn parse_word(input: &str) -> IResult<&str, String> {
-    let (rest, arg) = parse_arg(input)?;
-    Ok((rest, arg.value))
+/// Parse one "word" as an [`Arg`] (used for redirect targets).
+pub fn parse_word(input: &str) -> IResult<&str, Arg> {
+    parse_arg(input)
 }
 
 // ── Redirect parsing ──────────────────────────────────────────────────────
@@ -252,7 +292,7 @@ fn parse_redirect(input: &str) -> IResult<&str, Redirect> {
             Redirect {
                 fd,
                 kind: RedirectKind::FdDup,
-                file: target.to_string(),
+                file: Arg::plain(target.to_string()),
             },
         ));
     }
@@ -313,7 +353,7 @@ pub fn parse_simple_command(input: &str) -> IResult<&str, SimpleCommand> {
                     nom::error::ErrorKind::Tag,
                 )));
             }
-            (after, Some(arg.value))
+            (after, Some(arg))
         }
         Err(e) => {
             if assignments.is_empty() {
@@ -757,11 +797,19 @@ mod tests {
         assert!(matches!(parse_prefix("break;").1, CommandNode::Break));
 
         match parse_node("breakfast") {
-            CommandNode::Simple(cmd) => assert_eq!(cmd.name.as_deref(), Some("breakfast")),
+            CommandNode::Simple(cmd) => {
+                assert_eq!(
+                    cmd.name.as_ref().map(|name| name.value.as_str()),
+                    Some("breakfast")
+                )
+            }
             _ => panic!("expected a simple command"),
         }
         match parse_node("continue.sh") {
-            CommandNode::Simple(cmd) => assert_eq!(cmd.name.as_deref(), Some("continue.sh")),
+            CommandNode::Simple(cmd) => assert_eq!(
+                cmd.name.as_ref().map(|name| name.value.as_str()),
+                Some("continue.sh")
+            ),
             _ => panic!("expected a simple command"),
         }
     }

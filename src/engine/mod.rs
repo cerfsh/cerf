@@ -1,5 +1,6 @@
 mod alias;
 mod execution;
+mod expand;
 mod glob;
 pub mod job_control;
 pub mod path;

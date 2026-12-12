@@ -177,6 +177,9 @@ pub struct ShellState {
     pub set_options: HashSet<String>,
     /// Exit status of the most recently executed command (for bare `exit`).
     pub last_status: i32,
+    /// Exit status of the most recent command substitution in the command
+    /// currently being expanded. Used by assignment-only commands.
+    pub last_substitution_status: Option<i32>,
     /// Command history (persisted to `~/.cerf_history`).
     pub history: Vec<String>,
     /// True when this process was launched as an `--internal-builtin` child.
@@ -218,6 +221,7 @@ impl ShellState {
             positional_args: Vec::new(),
             set_options: HashSet::new(),
             last_status: 0,
+            last_substitution_status: None,
             history: Vec::new(),
             internal_builtin: false,
             jobs: HashMap::new(),

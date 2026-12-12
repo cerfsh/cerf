@@ -3,82 +3,16 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use crate::builtins;
-use crate::parser::{
-    Arg, CommandEntry, Connector, Pipeline, expand_arg_in_state, expand_vars_in_state,
-    has_unquoted_tilde_prefix,
-};
+use crate::parser::{Arg, CommandEntry, Connector, Pipeline};
 #[cfg(unix)]
 use crate::signals;
 
 use super::alias::expand_alias;
+use super::expand::{expand_arg, expand_args, expanded_assignments};
 use super::glob::expand_globs;
 use super::path::{expand_home, find_executable};
 use super::redirect::{RedirectSource, prepare_redirects, touch_redirect_files};
-use super::state::{ExecutionResult, ShellState, Variable};
-
-/// Expand every argument once against the current variables. The result is
-/// plain data: no parsing, no recursive expansion. Quoting metadata (and
-/// therefore the per-run glob protection) is preserved.
-fn expand_args(args: &[Arg], state: &ShellState) -> Vec<Arg> {
-    args.iter()
-        .map(|arg| {
-            if arg.parts.is_empty() {
-                return Arg {
-                    value: arg.value.clone(),
-                    quoted: arg.quoted,
-                    parts: Vec::new(),
-                };
-            }
-
-            let mut parts: Vec<crate::parser::WordPart> = Vec::new();
-            for part in &arg.parts {
-                let text = if part.expand {
-                    expand_vars_in_state(&part.text, state)
-                } else {
-                    part.text.clone()
-                };
-                if text.is_empty() {
-                    continue;
-                }
-                match parts.last_mut() {
-                    Some(last) if last.expand == part.expand && last.glob == part.glob => {
-                        last.text.push_str(&text);
-                    }
-                    _ => parts.push(crate::parser::WordPart {
-                        text,
-                        expand: part.expand,
-                        glob: part.glob,
-                    }),
-                }
-            }
-
-            let mut value: String = parts.iter().map(|part| part.text.as_str()).collect();
-            if has_unquoted_tilde_prefix(arg)
-                && let Some(first) = parts.first_mut()
-                && let Some(expanded) = crate::engine::path::expand_tilde(&first.text)
-            {
-                first.text = expanded;
-                value = parts.iter().map(|part| part.text.as_str()).collect();
-            }
-            Arg {
-                value,
-                quoted: arg.quoted,
-                parts,
-            }
-        })
-        .collect()
-}
-
-/// Expand a command's prefix assignments (`VAR=value cmd ...`).
-fn expanded_assignments(
-    assignments: &[(String, Arg)],
-    state: &ShellState,
-) -> Vec<(String, String)> {
-    assignments
-        .iter()
-        .map(|(key, value)| (key.clone(), expand_arg_in_state(value, state)))
-        .collect()
-}
+use super::state::{ExecutionResult, SNAPSHOT_ENV, ShellState, Variable};
 
 /// State saved while prefix assignments (`VAR=value cmd`) are active.
 struct SavedAssignment {
@@ -160,7 +94,7 @@ pub(crate) fn execute_isolated(
     let command = internal_command(name, args, false);
     let cmd = crate::parser::SimpleCommand {
         assignments: Vec::new(),
-        name: Some(name.to_string()),
+        name: Some(Arg::plain(name)),
         args: args.iter().cloned().map(Arg::plain).collect(),
         redirects: Vec::new(),
     };
@@ -206,7 +140,7 @@ pub(crate) fn execute_external(
 
     let cmd = crate::parser::SimpleCommand {
         assignments: Vec::new(),
-        name: Some(name.to_string()),
+        name: Some(Arg::plain(name)),
         args: args.iter().cloned().map(Arg::plain).collect(),
         redirects: Vec::new(),
     };
@@ -226,7 +160,7 @@ pub(crate) fn execute_external(
 fn apply_redirects_to_command(
     command: &mut Command,
     redirects: &[crate::parser::Redirect],
-    state: &ShellState,
+    state: &mut ShellState,
 ) -> Result<(), String> {
     use std::os::fd::AsRawFd as _;
 
@@ -255,7 +189,7 @@ fn apply_redirects_to_command(
 fn apply_redirects_to_command(
     command: &mut Command,
     redirects: &[crate::parser::Redirect],
-    state: &ShellState,
+    state: &mut ShellState,
 ) -> Result<(), String> {
     use std::fs::File;
 
@@ -320,7 +254,7 @@ fn apply_command_io(
     command: &mut Command,
     redirects: &[crate::parser::Redirect],
     pipeline: &Pipeline,
-    state: &ShellState,
+    state: &mut ShellState,
 ) -> Result<(), String> {
     apply_redirects_to_command(command, redirects, state)?;
 
@@ -333,20 +267,19 @@ fn apply_command_io(
 
 /// True when the command will be run inside this process, so redirects must
 /// be applied by swapping descriptors instead of handing them to a child.
-fn simple_is_in_process_builtin(cmd: &crate::parser::SimpleCommand, state: &ShellState) -> bool {
-    let Some(raw_name) = cmd.name.as_deref() else {
+fn simple_is_in_process_builtin(name: Option<&str>, state: &ShellState) -> bool {
+    let Some(name) = name else {
         return false;
     };
-    let name = expand_vars_in_state(raw_name, state);
     // Functions run in this process (so state changes survive) and therefore
     // need their redirects applied by swapping descriptors here.
-    if state.functions.contains_key(&name) {
+    if state.functions.contains_key(name) {
         return true;
     }
-    if crate::builtins::registry::is_process_isolated(&name) {
+    if crate::builtins::registry::is_process_isolated(name) {
         return false;
     }
-    crate::builtins::registry::find_command(&name).is_some()
+    crate::builtins::registry::find_command(name).is_some()
 }
 
 /// Temporarily point stdin/stdout at redirection files for an in-process
@@ -361,7 +294,10 @@ struct StdioRedirect {
 
 #[cfg(unix)]
 impl StdioRedirect {
-    fn apply(redirects: &[crate::parser::Redirect], state: &ShellState) -> Result<Self, String> {
+    fn apply(
+        redirects: &[crate::parser::Redirect],
+        state: &mut ShellState,
+    ) -> Result<Self, String> {
         use std::io::Write as _;
         use std::os::fd::IntoRawFd as _;
 
@@ -435,7 +371,10 @@ struct StdioRedirect {
 
 #[cfg(windows)]
 impl StdioRedirect {
-    fn apply(redirects: &[crate::parser::Redirect], state: &ShellState) -> Result<Self, String> {
+    fn apply(
+        redirects: &[crate::parser::Redirect],
+        state: &mut ShellState,
+    ) -> Result<Self, String> {
         use std::io::Write as _;
         use std::os::windows::io::AsRawHandle as _;
         use windows_sys::Win32::Foundation::HANDLE;
@@ -717,11 +656,105 @@ fn execute_process(
     (ExecutionResult::KeepRunning, code)
 }
 
+// ── Command substitution ──────────────────────────────────────────────────
+
+/// Run a command-substitution body in an internal child and capture stdout.
+///
+/// The child runs `sys.eval` through the normal snapshot path so it sees the
+/// parent's shell state while `internal_builtin` keeps it from taking
+/// ownership of the terminal. Stdout is captured; stdin and stderr are
+/// inherited, matching ordinary command substitution.
+pub(crate) fn execute_capture(entries: &[CommandEntry], state: &mut ShellState) -> (String, i32) {
+    let script = crate::engine::script::format_list(entries);
+    if script.trim().is_empty() {
+        return (String::new(), 0);
+    }
+
+    let mut command = internal_command("sys.eval", &[script], false);
+    let mut snapshot = match state.write_snapshot(&[]) {
+        Ok(path) => {
+            command.env(SNAPSHOT_ENV, path.as_os_str());
+            Some(path)
+        }
+        Err(error) => {
+            eprintln!("cerf: could not write state snapshot: {}", error);
+            return (String::new(), 1);
+        }
+    };
+    command.stdin(Stdio::inherit());
+    command.stdout(Stdio::piped());
+    command.stderr(Stdio::inherit());
+
+    #[cfg(unix)]
+    unsafe {
+        command.pre_exec(|| {
+            signals::restore_default();
+            Ok(())
+        });
+    }
+
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("cerf: command substitution: {}", error);
+            return (String::new(), 127);
+        }
+    };
+    if let Some(snapshot) = snapshot.as_mut() {
+        snapshot.disable_cleanup(true);
+    }
+
+    match child.wait_with_output() {
+        Ok(output) => {
+            let code = exit_status_code(&output.status);
+            (trim_trailing_newlines(&output.stdout), code)
+        }
+        Err(error) => {
+            eprintln!("cerf: command substitution: {}", error);
+            (String::new(), 1)
+        }
+    }
+}
+
+fn trim_trailing_newlines(bytes: &[u8]) -> String {
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == b'\n' {
+        end -= 1;
+        if end > 0 && bytes[end - 1] == b'\r' {
+            end -= 1;
+        }
+    }
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+fn exit_status_code(status: &std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+    }
+    #[cfg(windows)]
+    {
+        status.code().unwrap_or(1)
+    }
+}
+
 // ── Single command (no pipe) ──────────────────────────────────────────────
 
 /// Execute one simple command with optional redirections.
+///
+/// `expanded_name` is the command word after expansion. The caller computes
+/// it once so a `$()` in a command name cannot run twice while deciding
+/// whether the command needs an in-process redirect guard.
 /// Returns `(ExecutionResult, exit_code)`.
-fn execute_simple(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult, i32) {
+fn execute_simple(
+    pipeline: &Pipeline,
+    state: &mut ShellState,
+    expanded_name: Option<&str>,
+    in_process_redirects: bool,
+) -> (ExecutionResult, i32) {
     let cmd_node = &pipeline.commands[0];
     let cmd = match cmd_node {
         crate::parser::CommandNode::Simple(s) => s,
@@ -729,8 +762,9 @@ fn execute_simple(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResu
     };
     if cmd.name.is_none() {
         // Just assignments
+        state.last_substitution_status = None;
         for (key, val) in &cmd.assignments {
-            let expanded_val = expand_arg_in_state(val, state);
+            let expanded_val = expand_arg(val, state);
             if state.get_var(key).is_some_and(|var| var.readonly) {
                 eprintln!("cerf: {}: readonly variable", key);
                 return (ExecutionResult::KeepRunning, 1);
@@ -752,16 +786,34 @@ fn execute_simple(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResu
             eprintln!("{}", e);
             return (ExecutionResult::KeepRunning, 1);
         }
-        return (ExecutionResult::KeepRunning, 0);
+        let code = state.last_substitution_status.take().unwrap_or(0);
+        return (ExecutionResult::KeepRunning, code);
     }
 
-    let raw_name = cmd.name.as_ref().unwrap();
-    let name = expand_vars_in_state(raw_name, state);
+    let name = match expanded_name {
+        Some(name) => name.to_string(),
+        None => expand_arg(cmd.name.as_ref().expect("name"), state),
+    };
 
     // Expand variables in the argument list BEFORE glob expansion.
     let expanded_args = expand_args(&cmd.args, state);
-
     let args = expand_globs(&expanded_args);
+    let assignments = expanded_assignments(&cmd.assignments, state);
+
+    // Command substitution runs during expansion. Install in-process
+    // redirects only afterwards so substitution diagnostics use the shell's
+    // descriptors, not the command's redirect targets.
+    let _guard = if in_process_redirects {
+        match StdioRedirect::apply(&cmd.redirects, state) {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                eprintln!("{}", error);
+                return (ExecutionResult::KeepRunning, 1);
+            }
+        }
+    } else {
+        None
+    };
 
     let isolated_wrapper = if matches!(name.as_str(), "sys.builtin" | "sys.command") {
         args.first()
@@ -780,7 +832,6 @@ fn execute_simple(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResu
                 Some(target) => target,
                 None => (name.as_str(), args.as_slice()),
             };
-            let assignments = expanded_assignments(&cmd.assignments, state);
             let mut command = internal_command(launch_name, launch_args, false);
             command.envs(assignments.iter().map(|(key, value)| (key, value)));
             // Background builtins run in a child process, so hand them a
@@ -808,7 +859,6 @@ fn execute_simple(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResu
 
         // In-process builtins run with their prefix assignments applied to
         // both shell state and the environment, then everything is restored.
-        let assignments = expanded_assignments(&cmd.assignments, state);
         let saved = match apply_scoped_assignments(state, &assignments) {
             Ok(saved) => saved,
             Err(error) => {
@@ -841,7 +891,6 @@ fn execute_simple(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResu
         let mut command = Command::new(&resolved);
 
         command.args(&args);
-        let assignments = expanded_assignments(&cmd.assignments, state);
         command.envs(assignments.iter().map(|(key, value)| (key, value)));
 
         if let Err(error) = apply_command_io(&mut command, &cmd.redirects, pipeline, state) {
@@ -873,6 +922,15 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
         let node = &cmds[0];
         let redirects = node.redirects();
 
+        // Expand the command word once. Substitution in a command name must
+        // not run again while deciding how to dispatch the command.
+        let expanded_name = match node {
+            crate::parser::CommandNode::Simple(cmd) => {
+                cmd.name.as_ref().map(|name| expand_arg(name, state))
+            }
+            _ => None,
+        };
+
         // `if … { … } &`, `for … &`, and `func f …; f &` must not run in the
         // foreground: a subshell performs the work and the job is registered
         // immediately.
@@ -881,18 +939,19 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
                 return execute_block_with_redirects(&pipeline, node, redirects, state);
             }
             if let crate::parser::CommandNode::Simple(cmd) = node {
-                let name = expand_vars_in_state(cmd.name.as_deref().unwrap_or(""), state);
-                if let Some(body) = state.functions.get(&name).cloned() {
+                let name = expanded_name.as_deref().unwrap_or("");
+                if let Some(body) = state.functions.get(name).cloned() {
                     let args = expand_globs(&expand_args(&cmd.args, state));
-                    let script = function_call_script(&name, &body, &args);
+                    let script = function_call_script(name, &body, &args);
                     return execute_script_with_redirects(&pipeline, &script, redirects, state);
                 }
             }
         }
 
         let in_process = match node {
-            crate::parser::CommandNode::Simple(cmd) => {
-                !pipeline.background && simple_is_in_process_builtin(cmd, state)
+            crate::parser::CommandNode::Simple(_) => {
+                !pipeline.background
+                    && simple_is_in_process_builtin(expanded_name.as_deref(), state)
             }
             _ => true,
         };
@@ -903,17 +962,15 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
             if !matches!(node, crate::parser::CommandNode::Simple(_)) {
                 return execute_block_with_redirects(&pipeline, node, redirects, state);
             }
-
-            let _guard = match StdioRedirect::apply(redirects, state) {
-                Ok(guard) => guard,
-                Err(error) => {
-                    eprintln!("{}", error);
-                    return (ExecutionResult::KeepRunning, 1);
-                }
-            };
-            return execute_node(&pipeline, node, state);
         }
-        return execute_node(&pipeline, node, state);
+        let redirect_here = !redirects.is_empty() && in_process;
+        return execute_node(
+            &pipeline,
+            node,
+            state,
+            expanded_name.as_deref(),
+            redirect_here,
+        );
     }
 
     // Multi-command pipeline: fork external processes connected by pipes.
@@ -963,7 +1020,11 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
 
         let (name, func_body) = match cmd {
             crate::parser::CommandNode::Simple(s) => {
-                let name = expand_vars_in_state(s.name.as_deref().unwrap_or(""), state);
+                let name = s
+                    .name
+                    .as_ref()
+                    .map(|name| expand_arg(name, state))
+                    .unwrap_or_default();
                 let body = state.functions.get(&name).cloned();
                 (name, body)
             }
@@ -1063,6 +1124,28 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
         let assignments = expanded_assignments(cmd.assignments(), state);
         command.envs(assignments.iter().map(|(k, v)| (k, v)));
 
+        // Function and block children execute a serialized script that may
+        // reference unexported variables, so give them the full state.
+        let mut snapshot = if script.is_some() {
+            match state.write_snapshot(&assignments) {
+                Ok(path) => {
+                    command.env(SNAPSHOT_ENV, path.as_os_str());
+                    Some(path)
+                }
+                Err(error) => {
+                    eprintln!("cerf: could not write state snapshot: {}", error);
+                    for mut child in children {
+                        let _ = child.kill();
+                    }
+                    #[cfg(windows)]
+                    crate::engine::state::close_job_handle(job_handle);
+                    return (ExecutionResult::KeepRunning, 1);
+                }
+            }
+        } else {
+            None
+        };
+
         // Redirects apply to every pipeline element, not just the first/last
         // (`cmd 2>err | cat`), and any descriptor may be redirected.
         if let Err(error) = apply_command_io(&mut command, cmd.redirects(), &pipeline, state) {
@@ -1134,6 +1217,9 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
 
         match result {
             Ok(mut child) => {
+                if let Some(snapshot) = snapshot.as_mut() {
+                    snapshot.disable_cleanup(true);
+                }
                 let pid = child.id();
                 // The first *spawned* command defines the process group.
                 // An assignment-only first element is skipped above, so `i`
@@ -1318,12 +1404,23 @@ fn execute_script_with_redirects(
 
     command.arg("-c").arg(script);
 
+    let snapshot = match state.write_snapshot(&[]) {
+        Ok(path) => {
+            command.env(SNAPSHOT_ENV, path.as_os_str());
+            Some(path)
+        }
+        Err(error) => {
+            eprintln!("cerf: could not write state snapshot: {}", error);
+            return (ExecutionResult::KeepRunning, 1);
+        }
+    };
+
     if let Err(error) = apply_redirects_to_command(&mut command, redirects, state) {
         eprintln!("{}", error);
         return (ExecutionResult::KeepRunning, 1);
     }
 
-    execute_process(command, "<block>", pipeline, state, None)
+    execute_process(command, "<block>", pipeline, state, snapshot)
 }
 
 /// Execute a single command node in the current shell process.
@@ -1331,7 +1428,24 @@ fn execute_node(
     pipeline: &Pipeline,
     node: &crate::parser::CommandNode,
     state: &mut ShellState,
+    expanded_name: Option<&str>,
+    in_process_redirects: bool,
 ) -> (ExecutionResult, i32) {
+    // Simple commands install their redirects after word expansion; blocks
+    // have no words of their own, so the redirected descriptor set can cover
+    // the whole construct immediately.
+    let _guard = if in_process_redirects && !matches!(node, crate::parser::CommandNode::Simple(_)) {
+        match StdioRedirect::apply(node.redirects(), state) {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                eprintln!("{}", error);
+                return (ExecutionResult::KeepRunning, 1);
+            }
+        }
+    } else {
+        None
+    };
+
     match node {
         crate::parser::CommandNode::Break => (ExecutionResult::Break, 0),
         crate::parser::CommandNode::Continue => (ExecutionResult::Continue, 0),
@@ -1445,13 +1559,31 @@ fn execute_node(
             (ExecutionResult::KeepRunning, final_code)
         }
         crate::parser::CommandNode::Simple(cmd) => {
-            let name = expand_vars_in_state(cmd.name.as_deref().unwrap_or(""), state);
+            let name = match expanded_name {
+                Some(name) => name.to_string(),
+                None => cmd
+                    .name
+                    .as_ref()
+                    .map(|name| expand_arg(name, state))
+                    .unwrap_or_default(),
+            };
             if let Some(func_body) = state.functions.get(&name).cloned() {
                 // Function arguments become the positional parameters for
                 // the duration of the call, and prefix assignments apply.
                 let expanded = expand_args(&cmd.args, state);
                 let args = expand_globs(&expanded);
                 let assignments = expanded_assignments(&cmd.assignments, state);
+                let _guard = if in_process_redirects {
+                    match StdioRedirect::apply(&cmd.redirects, state) {
+                        Ok(guard) => Some(guard),
+                        Err(error) => {
+                            eprintln!("{}", error);
+                            return (ExecutionResult::KeepRunning, 1);
+                        }
+                    }
+                } else {
+                    None
+                };
                 let saved_assignments = match apply_scoped_assignments(state, &assignments) {
                     Ok(saved) => saved,
                     Err(error) => {
@@ -1476,7 +1608,7 @@ fn execute_node(
                 return (res, final_code);
             }
 
-            let (res, code) = execute_simple(pipeline, state);
+            let (res, code) = execute_simple(pipeline, state, Some(&name), in_process_redirects);
             let final_code = if pipeline.negated {
                 if code == 0 { 1 } else { 0 }
             } else {

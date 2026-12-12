@@ -132,30 +132,6 @@ pub fn has_unquoted_tilde_prefix(arg: &crate::parser::Arg) -> bool {
     })
 }
 
-/// Like [`expand_arg`], but resolves variables through local function scopes.
-pub fn expand_arg_in_state(
-    arg: &crate::parser::Arg,
-    state: &crate::engine::state::ShellState,
-) -> String {
-    if arg.parts.is_empty() {
-        return arg.value.clone();
-    }
-    let mut result = String::with_capacity(arg.value.len());
-    for part in &arg.parts {
-        if part.expand {
-            result.push_str(&expand_vars_in_state(&part.text, state));
-        } else {
-            result.push_str(&part.text);
-        }
-    }
-    if has_unquoted_tilde_prefix(arg)
-        && let Some(expanded) = crate::engine::path::expand_tilde(&result)
-    {
-        result = expanded;
-    }
-    result
-}
-
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -171,11 +147,7 @@ mod tests {
     fn parts(items: &[(&str, bool)]) -> Vec<WordPart> {
         items
             .iter()
-            .map(|(text, expand)| WordPart {
-                text: text.to_string(),
-                expand: *expand,
-                glob: *expand,
-            })
+            .map(|(text, expand)| WordPart::text(*text, *expand, *expand))
             .collect()
     }
 
