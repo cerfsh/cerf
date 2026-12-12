@@ -1415,12 +1415,27 @@ fn execute_block_with_redirects(
     // runs as a subshell through the normal process path so job registration,
     // process groups, and `[1] pid` reporting are identical to an external
     // command.
-    execute_script_with_redirects(
-        pipeline,
-        &crate::engine::job_control::format_node_full(node),
-        redirects,
-        state,
-    )
+    execute_script_with_redirects(pipeline, &format_block_script(node), redirects, state)
+}
+
+/// Render a block for a child whose stdio already carries `node`'s redirects.
+///
+/// Keeping the top-level redirects in the script would make the child see the
+/// same redirected block again and, on Windows, respawn itself forever.
+fn format_block_script(node: &crate::parser::CommandNode) -> String {
+    use crate::parser::CommandNode;
+
+    let mut node = node.clone();
+    match &mut node {
+        CommandNode::Simple(command) => command.redirects.clear(),
+        CommandNode::If { redirects, .. }
+        | CommandNode::For { redirects, .. }
+        | CommandNode::While { redirects, .. }
+        | CommandNode::Loop { redirects, .. }
+        | CommandNode::Subshell { redirects, .. } => redirects.clear(),
+        CommandNode::FuncDecl { .. } | CommandNode::Break | CommandNode::Continue => {}
+    }
+    crate::engine::job_control::format_node_full(&node)
 }
 
 fn execute_script_with_redirects(

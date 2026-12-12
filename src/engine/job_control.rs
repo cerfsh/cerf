@@ -198,6 +198,49 @@ pub fn pump_iocp(state: &mut ShellState) {
     for msg in msgs {
         handle_iocp_msg(state, msg);
     }
+    // Completion-port association can fail (and an already-exited process may
+    // have produced no message), so also observe exit codes directly. Without
+    // this, `wait` would spin forever on a job whose messages never arrive.
+    refresh_process_states(state);
+}
+
+/// Return the exit code of `pid`, or `None` while it is still running.
+#[cfg(windows)]
+fn process_exit_code(pid: u32) -> Option<i32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+    };
+
+    unsafe {
+        // WaitForSingleObject needs SYNCHRONIZE, which windows-sys does not
+        // expose alongside the process access rights.
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut code = 0u32;
+        // Use the wait state instead of comparing against STILL_ACTIVE: a
+        // process may legitimately exit with the STILL_ACTIVE value (259).
+        let exited = WaitForSingleObject(handle, 0) == WAIT_OBJECT_0;
+        let ok = exited && GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        ok.then_some(code as i32)
+    }
+}
+
+#[cfg(windows)]
+fn refresh_process_states(state: &mut ShellState) {
+    for job in state.jobs.values_mut() {
+        for process in &mut job.processes {
+            if process.state == JobState::Running
+                && let Some(code) = process_exit_code(process.pid)
+            {
+                process.state = JobState::Done(code);
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -220,24 +263,13 @@ pub fn handle_iocp_msg(state: &mut ShellState, msg: IocpMessage) {
     } else if msg.msg == JOB_OBJECT_MSG_EXIT_PROCESS
         || msg.msg == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS
     {
-        let mut exit_code = 0;
-        unsafe {
-            let proc_handle = windows_sys::Win32::System::Threading::OpenProcess(
-                windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
-                0,
-                pid,
-            );
-            if !proc_handle.is_null() {
-                windows_sys::Win32::System::Threading::GetExitCodeProcess(
-                    proc_handle,
-                    &mut exit_code,
-                );
-                windows_sys::Win32::Foundation::CloseHandle(proc_handle);
-            } else if msg.msg == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS {
-                exit_code = 1;
-            }
-        }
-        update_pid_state(state, pid, JobState::Done(exit_code as i32));
+        let exit_code =
+            process_exit_code(pid).unwrap_or(if msg.msg == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS {
+                1
+            } else {
+                0
+            });
+        update_pid_state(state, pid, JobState::Done(exit_code));
     }
 
     // Check if job is fully done and report if it was a background job

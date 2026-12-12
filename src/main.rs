@@ -113,6 +113,8 @@ fn main() -> ExitCode {
             if !inherited || !positional.is_empty() {
                 state.set_positional_parameters(&positional);
             }
+            #[cfg(windows)]
+            start_iocp_receiver(&mut state);
             let code = match parser::parse_pipeline(&script, &state.variables) {
                 Some(entries) => engine::execute_list(entries, &mut state).1,
                 None if parser::is_blank_or_comment_only(&script) => 0,
@@ -156,43 +158,7 @@ fn main() -> ExitCode {
     };
 
     #[cfg(windows)]
-    {
-        let (tx, rx) = std::sync::mpsc::channel::<engine::job_control::IocpMessage>();
-        state.iocp_receiver = Some(rx);
-        let handle = state.iocp_handle;
-
-        std::thread::spawn(move || {
-            use windows_sys::Win32::System::IO::GetQueuedCompletionStatus;
-
-            loop {
-                let mut num_bytes = 0;
-                let mut comp_key = 0;
-                let mut overlapped = std::ptr::null_mut();
-
-                let res = unsafe {
-                    GetQueuedCompletionStatus(
-                        handle as _,
-                        &mut num_bytes,
-                        &mut comp_key,
-                        &mut overlapped,
-                        windows_sys::Win32::System::Threading::INFINITE,
-                    )
-                };
-
-                if res != 0 {
-                    let msg = num_bytes;
-                    let event_job_id = comp_key;
-                    let pid = overlapped as usize as u32;
-
-                    let _ = tx.send(engine::job_control::IocpMessage {
-                        msg,
-                        job_id: event_job_id,
-                        pid,
-                    });
-                }
-            }
-        });
-    }
+    start_iocp_receiver(&mut state);
 
     let mut input_buffer = String::new();
     let mut shell_status = 0u8;
@@ -293,7 +259,54 @@ fn run_internal_builtin(name: &str, args: &[String]) -> i32 {
     let mut state = ShellState::new();
     state.internal_builtin = true;
     apply_internal_snapshot(&mut state);
+    #[cfg(windows)]
+    start_iocp_receiver(&mut state);
     (command.run)(args, &mut state).1
+}
+
+/// Start the Windows completion-port reader that delivers job-object events
+/// to [`ShellState::iocp_receiver`].
+///
+/// `wait` and `fg` block until those messages mark the job done, so every
+/// launch mode that can start background jobs needs this thread — not just
+/// the interactive REPL.
+#[cfg(windows)]
+fn start_iocp_receiver(state: &mut ShellState) {
+    let (tx, rx) = std::sync::mpsc::channel::<engine::job_control::IocpMessage>();
+    state.iocp_receiver = Some(rx);
+    let handle = state.iocp_handle;
+
+    std::thread::spawn(move || {
+        use windows_sys::Win32::System::IO::GetQueuedCompletionStatus;
+
+        loop {
+            let mut num_bytes = 0;
+            let mut comp_key = 0;
+            let mut overlapped = std::ptr::null_mut();
+
+            let res = unsafe {
+                GetQueuedCompletionStatus(
+                    handle as _,
+                    &mut num_bytes,
+                    &mut comp_key,
+                    &mut overlapped,
+                    windows_sys::Win32::System::Threading::INFINITE,
+                )
+            };
+
+            if res != 0 {
+                let msg = num_bytes;
+                let event_job_id = comp_key;
+                let pid = overlapped as usize as u32;
+
+                let _ = tx.send(engine::job_control::IocpMessage {
+                    msg,
+                    job_id: event_job_id,
+                    pid,
+                });
+            }
+        }
+    });
 }
 
 /// Apply the launch-time state snapshot named by `CERF_INTERNAL_STATE`.
