@@ -15,7 +15,7 @@ pub fn help_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult
 
     if args.is_empty() {
         let mut help_text = String::new();
-        help_text.push_str("cerf, version 0.4.0\n");
+        help_text.push_str("cerf, version 0.5.0\n");
         help_text.push_str(
             "These shell commands are defined internally. Type `help` to see this list.\n",
         );

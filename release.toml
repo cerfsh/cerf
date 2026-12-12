@@ -1,6 +1,6 @@
 [metadata]
 bin = "cerf"
-version = "0.4.0"
+version = "0.5.0"
 repository = "https://github.com/cerfsh/cerf"
 toolchain = "1.100.0"
 
@@ -33,8 +33,7 @@ enable = true
 authors = "CerfSh"
 
 [crate]
-enable = true
-registries = ["cloudsmith"]
+enable = false
 
 [cloudsmith.targets]
 deb = "ubuntu/noble"
@@ -42,7 +41,7 @@ rpm = "el/9"
 apk = "alpine/any-version"
 
 [msi]
-enable = true
+enable = false
 
 [installer]
 enable = true

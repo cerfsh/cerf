@@ -14,6 +14,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
 ### Added
 
 - Subshells `( list )` run a command list in an isolated child while
@@ -54,6 +56,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   0.23.49, `serde`/`serde_json` 1.0.230/1.0.157, `sysinfo` 0.40.5,
   `unicode-segmentation` 1.14.0, and the Windows crates (`windows-registry`
   0.6.1 → 0.101.0, `windows-sys` 0.101.0).
+- Remove support for MSI installer and Cloudsmith's Cargo registry.
 
 ### Fixed
 
@@ -404,7 +407,8 @@ tracked in detail.
   brace-style control flow, functions, variables, aliases, globbing, history,
   job control, and Windows/Unix support.
 
-[Unreleased]: https://github.com/cerfsh/cerf/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/cerfsh/cerf/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/cerfsh/cerf/releases/tag/v0.5.0
 [0.4.0]: https://github.com/cerfsh/cerf/releases/tag/v0.4.0
 [0.3.3]: https://github.com/cerfsh/cerf/releases/tag/v0.3.3
 [0.3.2]: https://github.com/cerfsh/cerf/releases/tag/v0.3.2
