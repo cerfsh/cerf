@@ -137,6 +137,41 @@ str.escape url 'a b'       # a%20b
 
 Matching is literal by default; pass `-r` / `--regex` where supported to use a pattern. `str.starts`, `str.ends`, and `str.contains` print nothing and report the result through their exit status. Status 1 means no input matched; status 2 means the command could not complete, whether from a usage or pattern error or a runtime failure such as reading standard input. `str.slice` and `str.len` count UTF-8 characters, not bytes.
 
+## Formatting Commands
+
+The `fmt.*` builtins format values for display. Like `str.*`, they take operands or read standard input line by line, so they compose in pipelines. Widths are measured in terminal columns with grapheme-aware Unicode handling, not in bytes or character counts; ANSI escape sequences are treated as visible text in this version.
+
+```cerf
+# Align columns and truncate long values
+fmt.pad -w 12 --align left name      # name
+fmt.pad -w 12 --align right 42       #           42
+fmt.truncate -w 8 -e '…' 'a long value'
+
+# Align tabular data into columns
+net.ports --proto tcp | fmt.table    # tab-separated columns
+fmt.table --sep ',' --align l,r,r < data.csv
+fmt.table --ws --header --border < columns.txt
+
+# Wrap paragraphs and indent or unindent blocks
+fmt.wrap -w 72 < notes.txt
+fmt.indent -n 4 < script.txt
+fmt.indent -n 4 --unindent < indented.txt
+
+# Naming and letter case
+fmt.case snake 'Hello World'         # hello_world
+fmt.case constant 'Hello World'      # HELLO_WORLD
+
+# Numbers, bytes, and durations
+fmt.num 1234567.891                  # 1,234,567.891
+fmt.num -d 2 1.005                   # 1.01
+fmt.bytes 1536                       # 1.5K
+fmt.bytes --si 1500                  # 1.5kB
+fmt.duration 3725                    # 1h 2m 5s
+fmt.duration --clock 3725            # 01:02:05
+```
+
+`fmt.wrap` uses `COLUMNS` when available and otherwise defaults to 80 columns. `fmt.num` groups thousands by default and accepts plain decimal input, not exponent notation; use `--no-group` for raw decimal output. `fmt.bytes` defaults to base 1024 with short suffixes and offers `--si` and `--iec` alternatives. `fmt.table` splits rows on a tab by default, or on `--sep`/`--ws`; separators decode `\t`, `\n`, `\r`, `\\`, and `\xNN`, so `--sep "\t"` works. It supports `--align l,r,c,auto`, `--trim`, `--gap`, `--header`, and optional Unicode or `--ascii` borders. `fmt.table` buffers its input to measure columns before writing. Formatting commands exit 0 on success and 2 for usage, parse, read, or write errors.
+
 ## Scripting Best Practices
 
 When writing scripts for Cerf, it is recommended to use the **namespaced command syntax** (e.g., `dir.cd` instead of `cd`).

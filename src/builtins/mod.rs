@@ -10,6 +10,7 @@ pub mod echo;
 pub mod eval;
 pub mod export;
 pub mod fg;
+pub mod fmt;
 pub mod fs;
 pub mod help;
 pub mod history;

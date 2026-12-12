@@ -1014,7 +1014,9 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
         // A preceding pipe is private to this child unless a redirect can
         // replace fd 0. Inherited input may still be needed by the parent.
         let private_pipe = prev_stdout.is_some()
-            && (name.starts_with("str.") || matches!(name.as_str(), "fs.cat" | "io.mapfile"))
+            && (name.starts_with("str.")
+                || name.starts_with("fmt.")
+                || matches!(name.as_str(), "fs.cat" | "io.mapfile"))
             && cmd.redirects().iter().all(|redirect| redirect.fd != 0);
         let resolved = if script.is_some() || is_builtin {
             std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("cerf"))
