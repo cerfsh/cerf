@@ -183,10 +183,6 @@ fmt.wrap -w 72 < notes.txt
 fmt.indent -n 4 < script.txt
 fmt.indent -n 4 --unindent < indented.txt
 
-# Naming and letter case
-fmt.case snake 'Hello World'         # hello_world
-fmt.case constant 'Hello World'      # HELLO_WORLD
-
 # Numbers, bytes, and durations
 fmt.num 1234567.891                  # 1,234,567.891
 fmt.num -d 2 1.005                   # 1.01

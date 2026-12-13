@@ -2242,7 +2242,6 @@ fn format_commands_are_registered() {
         "fmt.truncate",
         "fmt.wrap",
         "fmt.indent",
-        "fmt.case",
         "fmt.num",
         "fmt.bytes",
         "fmt.duration",
@@ -2303,22 +2302,6 @@ fn format_wrap_defaults_to_columns() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "the quick\nbrown fox\n"
-    );
-    assert_eq!(output.status.code(), Some(0));
-}
-
-#[test]
-fn format_case_uses_the_shared_style_converter() {
-    let output = cerf()
-        .args([
-            "-c",
-            "fmt.case constant 'Hello World'; fmt.case dot HTTPServer; str.case constant 'Hello World'",
-        ])
-        .output()
-        .expect("run cerf");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "HELLO_WORLD\nhttp.server\nHELLO_WORLD\n"
     );
     assert_eq!(output.status.code(), Some(0));
 }
@@ -2531,7 +2514,6 @@ fn format_commands_report_usage_errors() {
         "fmt.truncate -w 3 --bogus x",
         "fmt.wrap -w 0 x",
         "fmt.indent -n -1 x",
-        "fmt.case shout x",
         "fmt.num 1e6",
         "fmt.bytes 1.5",
         "fmt.duration 1.2.3",

@@ -1,5 +1,4 @@
 pub mod bytes;
-pub mod case;
 pub mod duration;
 pub mod indent;
 pub mod num;

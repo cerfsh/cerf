@@ -43,7 +43,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     util::report(COMMAND_INFO.name, convert_args(args))
 }
 
-pub(crate) fn convert_args(args: &[String]) -> util::Outcome {
+fn convert_args(args: &[String]) -> util::Outcome {
     let mut positionals = Vec::new();
     let mut index = 0;
     let mut parse_options = true;

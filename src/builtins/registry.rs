@@ -67,7 +67,6 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::fmt::truncate::COMMAND_INFO,
     builtins::fmt::wrap::COMMAND_INFO,
     builtins::fmt::indent::COMMAND_INFO,
-    builtins::fmt::case::COMMAND_INFO,
     builtins::fmt::num::COMMAND_INFO,
     builtins::fmt::bytes::COMMAND_INFO,
     builtins::fmt::duration::COMMAND_INFO,

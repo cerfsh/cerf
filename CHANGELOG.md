@@ -14,6 +14,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Removed
+
+- `fmt.case`, a pure duplicate of `str.case`.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added
