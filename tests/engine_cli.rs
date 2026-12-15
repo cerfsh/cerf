@@ -2535,7 +2535,7 @@ fn format_commands_report_usage_errors() {
 
 #[test]
 fn time_commands_are_registered() {
-    for name in ["time.now", "time.sleep"] {
+    for name in ["time.now", "time.sleep", "time.elapsed"] {
         let output = cerf()
             .args(["-c", &format!("sys.type {name}")])
             .output()
@@ -2655,6 +2655,104 @@ fn time_sleep_reports_usage_errors_without_sleeping() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("cerf: time.sleep"), "{script}: {stderr}");
     }
+}
+
+fn parse_elapsed_seconds(stderr: &str) -> f64 {
+    let line = stderr.lines().next().unwrap_or("");
+    let value = line
+        .strip_prefix("elapsed: ")
+        .and_then(|rest| rest.strip_suffix('s'))
+        .unwrap_or_else(|| panic!("unexpected elapsed output: {stderr:?}"));
+    value
+        .parse()
+        .unwrap_or_else(|_| panic!("invalid elapsed duration: {stderr:?}"))
+}
+
+#[test]
+fn time_elapsed_runs_code_and_prints_timing_to_stderr() {
+    let output = cerf()
+        .args(["-c", "time.elapsed 'io.echo start; io.echo end'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "start\nend\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr.lines().count(), 1, "{stderr:?}");
+    assert!(parse_elapsed_seconds(&stderr) >= 0.0, "{stderr:?}");
+
+    let output = cerf()
+        .args(["-c", "time.elapsed 'time.sleep 40ms'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        parse_elapsed_seconds(&stderr) >= 0.035,
+        "elapsed time did not cover the sleep: {stderr:?}"
+    );
+}
+
+#[test]
+fn time_elapsed_preserves_state_and_exit_status() {
+    let persisted = cerf()
+        .args(["-c", "time.elapsed 'answer=42'; io.echo $answer"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(persisted.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&persisted.stdout), "42\n");
+    assert!(
+        parse_elapsed_seconds(&String::from_utf8_lossy(&persisted.stderr)) >= 0.0,
+        "{:?}",
+        String::from_utf8_lossy(&persisted.stderr)
+    );
+
+    let failed = cerf()
+        .args(["-c", "time.elapsed 'test.false'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stdout.is_empty());
+    assert!(
+        parse_elapsed_seconds(&String::from_utf8_lossy(&failed.stderr)) >= 0.0,
+        "{:?}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
+}
+
+#[test]
+fn time_elapsed_handles_missing_invalid_and_blank_code() {
+    let missing = cerf()
+        .args(["-c", "time.elapsed"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("cerf: time.elapsed: missing CODE"),
+        "{:?}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+
+    let invalid = cerf()
+        .args(["-c", "time.elapsed 'if'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(invalid.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(stderr.contains("syntax error"), "{stderr:?}");
+    assert!(!stderr.contains("elapsed:"), "{stderr:?}");
+
+    let blank = cerf()
+        .args(["-c", "time.elapsed '# just a comment'"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(blank.status.code(), Some(0));
+    assert!(blank.stdout.is_empty());
+    assert!(
+        parse_elapsed_seconds(&String::from_utf8_lossy(&blank.stderr)) >= 0.0,
+        "{:?}",
+        String::from_utf8_lossy(&blank.stderr)
+    );
 }
 
 #[test]

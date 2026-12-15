@@ -1,4 +1,5 @@
 pub mod duration;
+pub mod elapsed;
 pub mod now;
 pub mod sleep;
 
