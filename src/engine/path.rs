@@ -97,7 +97,7 @@ pub fn relative(target: &Path, from: &Path, cwd: &Path) -> Result<PathBuf, Strin
     let common = target_parts
         .iter()
         .zip(&from_parts)
-        .take_while(|(target, from)| target == from)
+        .take_while(|(target, from)| components_equal(target, from))
         .count();
 
     let mut relative = PathBuf::new();
@@ -180,6 +180,19 @@ fn prefixes_equal(left: &OsString, right: &OsString) -> bool {
 
 #[cfg(not(windows))]
 fn prefixes_equal(left: &OsString, right: &OsString) -> bool {
+    left == right
+}
+
+#[cfg(windows)]
+fn components_equal(left: &OsString, right: &OsString) -> bool {
+    left == right
+        || left
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&right.to_string_lossy())
+}
+
+#[cfg(not(windows))]
+fn components_equal(left: &OsString, right: &OsString) -> bool {
     left == right
 }
 
@@ -388,6 +401,21 @@ mod tests {
             )
             .expect("relative path"),
             PathBuf::from("..").join("beta")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn relative_paths_match_normal_components_without_case() {
+        let cwd = std::env::current_dir().expect("current directory");
+        assert_eq!(
+            relative(
+                Path::new(r"C:\Alpha\target"),
+                Path::new(r"C:\alpha\from"),
+                &cwd
+            )
+            .expect("relative path"),
+            PathBuf::from("..").join("target")
         );
     }
 }
