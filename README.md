@@ -194,6 +194,28 @@ fmt.duration --clock 3725            # 01:02:05
 
 `fmt.wrap` uses `COLUMNS` when available and otherwise defaults to 80 columns. `fmt.num` groups thousands by default and accepts plain decimal input, not exponent notation; use `--no-group` for raw decimal output. `fmt.bytes` defaults to base 1024 with short suffixes and offers `--si` and `--iec` alternatives. `fmt.table` splits rows on a tab by default, or on `--sep`/`--ws`; separators decode `\t`, `\n`, `\r`, `\\`, and `\xNN`, so `--sep "\t"` works. It supports `--align l,r,c,auto`, `--trim`, `--gap`, `--header`, and optional Unicode or `--ascii` borders. `fmt.table` buffers its input to measure columns before writing. Formatting commands exit 0 on success and 2 for usage, parse, read, or write errors.
 
+## Time Commands
+
+The `time.*` builtins read the clock, pause, and measure shell code:
+
+```cerf
+time.now                              # e.g. 2026-12-15T17:55:30+07:00
+time.now --utc                        # e.g. 2026-12-15T10:55:30Z
+time.now --timestamp                  # Unix epoch seconds
+time.now --format '%H:%M:%S'          # custom strftime format
+
+time.sleep 250ms
+time.sleep 1s 500ms                   # multiple durations are summed
+
+time.elapsed 'io.echo start; time.sleep 100ms; io.echo done'
+```
+
+`time.now` prints local ISO 8601 / RFC 3339 time with its numeric offset by default, or UTC with `--utc`. `--timestamp` prints integer Unix epoch seconds, and `--format` accepts strftime specifiers. The format selectors are mutually exclusive.
+
+`time.sleep` accepts `ms`, `s` (the default), and `m` units, with decimal fractions. Multiple arguments are added together. It prints nothing and validates every argument before sleeping, rejecting invalid durations and durations longer than 49 days. It runs process-isolated so foreground interrupts follow the normal child-command path.
+
+`time.elapsed` joins its arguments with spaces and executes the resulting shell code in the current shell, so state changes persist. It preserves the code's standard output and exit status, prints `elapsed: <seconds>s` with microsecond precision to standard error, and does not wait for background jobs. Command separators must be part of a quoted argument; literal brace blocks are not accepted as arguments.
+
 ## Scripting Best Practices
 
 When writing scripts for Cerf, it is recommended to use the **namespaced command syntax** (e.g., `dir.cd` instead of `cd`).
