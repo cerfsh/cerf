@@ -3,6 +3,7 @@ use crate::builtins::eval::{self, ParsedSource};
 use crate::builtins::registry::CommandInfo;
 use crate::engine;
 use crate::engine::state::{ExecutionResult, ShellState};
+use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
@@ -30,7 +31,8 @@ pub fn runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32)
         ParsedSource::Invalid => (ExecutionResult::KeepRunning, 2),
     };
     let elapsed = started.elapsed();
-    eprintln!("{}", format_elapsed(elapsed));
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(stderr, "{}", format_elapsed(elapsed));
     (result, code)
 }
 

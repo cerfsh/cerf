@@ -3,6 +3,7 @@ use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
 use chrono::{DateTime, Local, SecondsFormat, TimeZone, Utc};
 use std::fmt::{Display, Write as _};
+use std::io::Write as _;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "time.now",
@@ -41,7 +42,12 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     let now = Local::now();
     match render_now(&now, &options) {
         Ok(line) => {
-            println!("{}", line);
+            let mut stdout = std::io::stdout().lock();
+            if let Err(error) = writeln!(stdout, "{}", line) {
+                let mut stderr = std::io::stderr().lock();
+                let _ = writeln!(stderr, "cerf: time.now: write error: {}", error);
+                return (ExecutionResult::KeepRunning, 1);
+            }
             (ExecutionResult::KeepRunning, 0)
         }
         Err(message) => usage_error(COMMAND_INFO.name, message),
