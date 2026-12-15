@@ -2535,7 +2535,7 @@ fn format_commands_report_usage_errors() {
 
 #[test]
 fn time_commands_are_registered() {
-    for name in ["time.now"] {
+    for name in ["time.now", "time.sleep"] {
         let output = cerf()
             .args(["-c", &format!("sys.type {name}")])
             .output()
@@ -2620,6 +2620,40 @@ fn time_now_reports_usage_errors() {
         assert_eq!(output.status.code(), Some(2), "{script}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("cerf: time.now"), "{script}: {stderr}");
+    }
+}
+
+#[test]
+fn time_sleep_waits_and_sums_units() {
+    let started = std::time::Instant::now();
+    let output = cerf()
+        .args(["-c", "time.sleep 40ms 40ms"])
+        .output()
+        .expect("run cerf");
+    let elapsed = started.elapsed();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    assert!(
+        elapsed >= std::time::Duration::from_millis(70),
+        "slept only {elapsed:?}"
+    );
+}
+
+#[test]
+fn time_sleep_reports_usage_errors_without_sleeping() {
+    for script in [
+        "time.sleep",
+        "time.sleep nope",
+        "time.sleep -1s",
+        "time.sleep 1h",
+        "time.sleep 1.2.3s",
+        "time.sleep 80000m",
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(output.status.code(), Some(2), "{script}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cerf: time.sleep"), "{script}: {stderr}");
     }
 }
 
