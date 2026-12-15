@@ -119,7 +119,10 @@ pub fn relative(target: &Path, from: &Path, cwd: &Path) -> Result<PathBuf, Strin
 pub fn safe_join(base: &Path, parts: &[PathBuf], cwd: &Path) -> Result<PathBuf, String> {
     let base = normalize_lexical(base);
     let absolute_base = absolute(&base, cwd)?;
-    let mut joined = base;
+    let has_root = base.has_root();
+    let mut relative_stack = lexical_stack(&base);
+    let mut absolute_stack = lexical_stack(&absolute_base);
+    let base_len = absolute_stack.len();
 
     for part in parts {
         for component in part.components() {
@@ -129,20 +132,63 @@ pub fn safe_join(base: &Path, parts: &[PathBuf], cwd: &Path) -> Result<PathBuf, 
                 }
                 Component::CurDir => {}
                 Component::ParentDir => {
-                    joined.push("..");
-                    joined = normalize_lexical(&joined);
+                    match relative_stack.last() {
+                        Some(LexicalPart::Normal(_)) => {
+                            relative_stack.pop();
+                        }
+                        _ if !has_root => relative_stack.push(LexicalPart::ParentDir),
+                        _ => {}
+                    }
+                    if matches!(absolute_stack.last(), Some(LexicalPart::Normal(_))) {
+                        absolute_stack.pop();
+                    }
+                    if absolute_stack.len() < base_len {
+                        return Err("joined path escapes its base".to_string());
+                    }
                 }
-                Component::Normal(value) => joined.push(value),
-            }
-
-            let current = absolute(&joined, cwd)?;
-            if !current.starts_with(&absolute_base) {
-                return Err("joined path escapes its base".to_string());
+                Component::Normal(value) => {
+                    let value = value.to_os_string();
+                    relative_stack.push(LexicalPart::Normal(value.clone()));
+                    absolute_stack.push(LexicalPart::Normal(value));
+                }
             }
         }
     }
 
-    Ok(normalize_lexical(&joined))
+    let mut joined = PathBuf::new();
+    for part in relative_stack {
+        match part {
+            LexicalPart::Prefix(value)
+            | LexicalPart::RootDir(value)
+            | LexicalPart::Normal(value) => joined.push(value),
+            LexicalPart::ParentDir => joined.push(".."),
+        }
+    }
+
+    if joined.as_os_str().is_empty() {
+        Ok(PathBuf::from("."))
+    } else {
+        Ok(joined)
+    }
+}
+
+enum LexicalPart {
+    Prefix(OsString),
+    RootDir(OsString),
+    Normal(OsString),
+    ParentDir,
+}
+
+fn lexical_stack(path: &Path) -> Vec<LexicalPart> {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Prefix(value) => Some(LexicalPart::Prefix(value.as_os_str().to_os_string())),
+            Component::RootDir => Some(LexicalPart::RootDir(component.as_os_str().to_os_string())),
+            Component::Normal(value) => Some(LexicalPart::Normal(value.to_os_string())),
+            Component::ParentDir => Some(LexicalPart::ParentDir),
+            Component::CurDir => None,
+        })
+        .collect()
 }
 
 fn same_root(left: &Path, right: &Path) -> bool {
