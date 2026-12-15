@@ -37,6 +37,9 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::test_cmd::COMMAND_INFO_TEST,
     builtins::tether::COMMAND_INFO_TETHER,
     builtins::tether::COMMAND_INFO_UNTETHER,
+    builtins::time::elapsed::COMMAND_INFO,
+    builtins::time::now::COMMAND_INFO,
+    builtins::time::sleep::COMMAND_INFO,
     builtins::type_cmd::COMMAND_INFO,
     builtins::unalias::COMMAND_INFO,
     builtins::unset::COMMAND_INFO,
@@ -119,9 +122,20 @@ pub fn is_process_isolated(name: &str) -> bool {
             | "net.dns"
             | "net.tunnel"
             | "net.socket"
+            | "time.sleep"
     )
 }
 
 pub fn run_isolated(name: &str, args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
     crate::engine::execute_isolated(name, args, state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleeping_builtin_is_process_isolated() {
+        assert!(is_process_isolated("time.sleep"));
+    }
 }

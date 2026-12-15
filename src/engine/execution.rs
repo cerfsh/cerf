@@ -495,6 +495,12 @@ fn execute_process(
     state: &mut ShellState,
     snapshot: Option<tempfile::TempPath>,
 ) -> (ExecutionResult, i32) {
+    // Flush buffered parent output before blocking while a child command runs.
+    // This is especially important for isolated builtins such as `time.sleep`:
+    // the child cannot flush the parent's stdout buffer.
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+
     #[cfg(unix)]
     let is_background = pipeline.background;
 

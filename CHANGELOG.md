@@ -14,6 +14,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- `time.now` prints the current date and time as local or UTC ISO 8601,
+  Unix epoch seconds, or a custom strftime format.
+- `time.sleep` pauses for `ms`, `s`, and `m` durations, accepts fractions and
+  multiple summed arguments, and validates durations before sleeping. It is
+  process-isolated so foreground interrupts use the normal child path.
+- `time.elapsed` runs shell code in the current shell, preserves its standard
+  output and exit status, and reports wall-clock execution time to standard
+  error without waiting for background jobs.
+
 ### Removed
 
 - `fmt.case`, a pure duplicate of `str.case`.
