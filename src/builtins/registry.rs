@@ -37,6 +37,7 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::test_cmd::COMMAND_INFO_TEST,
     builtins::tether::COMMAND_INFO_TETHER,
     builtins::tether::COMMAND_INFO_UNTETHER,
+    builtins::time::now::COMMAND_INFO,
     builtins::type_cmd::COMMAND_INFO,
     builtins::unalias::COMMAND_INFO,
     builtins::unset::COMMAND_INFO,

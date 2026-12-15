@@ -2534,6 +2534,96 @@ fn format_commands_report_usage_errors() {
 }
 
 #[test]
+fn time_commands_are_registered() {
+    for name in ["time.now"] {
+        let output = cerf()
+            .args(["-c", &format!("sys.type {name}")])
+            .output()
+            .expect("run cerf");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("is a shell builtin"),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+#[test]
+fn time_now_reports_iso_local_and_utc_times() {
+    for script in ["time.now", "time.now --iso", "time.now --utc --iso"] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(output.status.code(), Some(0), "{script}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let line = stdout.trim();
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(line).is_ok(),
+            "{script}: {stdout:?}"
+        );
+        if script.contains("--utc") {
+            assert!(line.ends_with('Z'), "{script}: {stdout:?}");
+        }
+    }
+}
+
+#[test]
+fn time_now_reports_timestamp_custom_format_and_redirects() {
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_secs() as i64;
+    let output = cerf()
+        .args(["-c", "time.now --timestamp"])
+        .output()
+        .expect("run cerf");
+    let after = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_secs() as i64;
+    assert_eq!(output.status.code(), Some(0));
+    let reported: i64 = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .expect("timestamp is an integer");
+    assert!(
+        reported >= before - 1 && reported <= after + 1,
+        "reported {reported}, expected between {before} and {after}"
+    );
+
+    let custom = cerf()
+        .args(["-c", "time.now --utc --format fixed"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&custom.stdout), "fixed\n");
+    assert_eq!(custom.status.code(), Some(0));
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let output_path = directory.path().join("now.txt");
+    let script = format!("time.now --utc > '{}'", output_path.display());
+    let redirected = cerf().args(["-c", &script]).output().expect("run cerf");
+    assert_eq!(redirected.status.code(), Some(0));
+    assert!(redirected.stdout.is_empty());
+    let saved = std::fs::read_to_string(&output_path).expect("read redirected output");
+    assert!(saved.trim().ends_with('Z'), "{saved:?}");
+}
+
+#[test]
+fn time_now_reports_usage_errors() {
+    for script in [
+        "time.now --iso --timestamp",
+        "time.now --bogus",
+        "time.now extra",
+        "time.now --format",
+        "time.now --format '%Q'",
+    ] {
+        let output = cerf().args(["-c", script]).output().expect("run cerf");
+        assert_eq!(output.status.code(), Some(2), "{script}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cerf: time.now"), "{script}: {stderr}");
+    }
+}
+
+#[test]
 fn command_substitution_captures_output_and_trims_trailing_newlines() {
     for (script, expected) in [
         ("io.echo \"$(io.echo hello)\"", "hello\n"),

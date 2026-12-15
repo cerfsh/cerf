@@ -30,6 +30,7 @@ pub mod str;
 pub mod system;
 pub mod test_cmd;
 pub mod tether;
+pub mod time;
 pub mod type_cmd;
 pub mod ulimit;
 pub mod umask;
