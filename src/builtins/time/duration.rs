@@ -4,10 +4,9 @@ const NANOS_PER_MILLISECOND: u128 = 1_000_000;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const NANOS_PER_MINUTE: u128 = 60 * NANOS_PER_SECOND;
 
-// Windows treats a timeout of u32::MAX milliseconds as INFINITE, and sleep
-// implementations may round fractional durations up to the next millisecond,
-// so keep every accepted sleep strictly below that sentinel.
-const MAX_SLEEP: Duration = Duration::from_millis(u32::MAX as u64 - 1);
+// Keep the documented 49-day maximum below Windows' u32::MAX-millisecond
+// INFINITE timeout sentinel, including any rounding by sleep implementations.
+const MAX_SLEEP: Duration = Duration::from_secs(49 * 24 * 60 * 60);
 
 /// Parse a list of durations and return their sum.
 ///
@@ -176,12 +175,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_durations_at_or_above_windows_maximum() {
+    fn accepts_49_days_and_rejects_longer_durations() {
         assert_eq!(
-            parse_args(&args(&["4294967294ms"])).unwrap(),
-            Duration::from_millis(u32::MAX as u64 - 1)
+            parse_args(&args(&["70560m"])).unwrap(),
+            Duration::from_secs(49 * 24 * 60 * 60)
         );
-        assert!(parse_args(&args(&["4294967295ms"])).is_err());
-        assert!(parse_args(&args(&["4294967294.999ms"])).is_err());
+        assert!(parse_args(&args(&["70560m", "1ms"])).is_err());
+        assert!(parse_args(&args(&["71280m"])).is_err());
     }
 }
