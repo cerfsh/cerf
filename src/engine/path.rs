@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 
 /// Expand a leading `~` to the home directory.
 ///
@@ -27,6 +28,168 @@ pub fn expand_tilde(value: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// Collapse `.` and `..` components without consulting the filesystem.
+///
+/// Leading `..` components are retained for relative paths. Absolute paths
+/// stay at their root when `..` would move above it. This is intended for
+/// lexical path utilities; filesystem operations should keep using the
+/// original path so symlink resolution remains the operating system's job.
+pub fn normalize_lexical(path: &Path) -> PathBuf {
+    let has_root = path.has_root();
+    let mut normalized = PathBuf::new();
+
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if normalized.file_name().is_some() {
+                    normalized.pop();
+                } else if !has_root {
+                    normalized.push("..");
+                }
+            }
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+
+    if normalized.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        normalized
+    }
+}
+
+/// Resolve `path` against an absolute working directory and normalize it
+/// lexically. This does not require the target to exist.
+pub fn absolute(path: &Path, cwd: &Path) -> Result<PathBuf, String> {
+    if !cwd.is_absolute() {
+        return Err("working directory is not absolute".to_string());
+    }
+
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    };
+    let normalized = normalize_lexical(&joined);
+    if normalized.is_absolute() {
+        Ok(normalized)
+    } else {
+        Err("path cannot be resolved against the working directory".to_string())
+    }
+}
+
+/// Return a lexical path from `from` to `target`, resolving both operands
+/// against the same absolute working directory.
+pub fn relative(target: &Path, from: &Path, cwd: &Path) -> Result<PathBuf, String> {
+    let target = absolute(target, cwd)?;
+    let from = absolute(from, cwd)?;
+    if !same_root(&target, &from) {
+        return Err("paths do not share the same root".to_string());
+    }
+
+    let target_parts = normal_components(&target);
+    let from_parts = normal_components(&from);
+    let common = target_parts
+        .iter()
+        .zip(&from_parts)
+        .take_while(|(target, from)| target == from)
+        .count();
+
+    let mut relative = PathBuf::new();
+    for _ in common..from_parts.len() {
+        relative.push("..");
+    }
+    for part in &target_parts[common..] {
+        relative.push(part);
+    }
+
+    if relative.as_os_str().is_empty() {
+        relative.push(".");
+    }
+    Ok(relative)
+}
+
+/// Join relative components beneath `base`, rejecting any component that
+/// would leave the base lexically. This does not protect against symlinks.
+pub fn safe_join(base: &Path, parts: &[PathBuf], cwd: &Path) -> Result<PathBuf, String> {
+    let base = normalize_lexical(base);
+    let absolute_base = absolute(&base, cwd)?;
+    let mut joined = base;
+
+    for part in parts {
+        for component in part.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => {
+                    return Err("path components must be relative".to_string());
+                }
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    joined.push("..");
+                    joined = normalize_lexical(&joined);
+                }
+                Component::Normal(value) => joined.push(value),
+            }
+
+            let current = absolute(&joined, cwd)?;
+            if !current.starts_with(&absolute_base) {
+                return Err("joined path escapes its base".to_string());
+            }
+        }
+    }
+
+    Ok(normalize_lexical(&joined))
+}
+
+fn same_root(left: &Path, right: &Path) -> bool {
+    let root = |path: &Path| {
+        let mut prefix = None;
+        let mut has_root = false;
+        for component in path.components() {
+            match component {
+                Component::Prefix(value) => prefix = Some(value.as_os_str().to_os_string()),
+                Component::RootDir => has_root = true,
+                Component::CurDir | Component::ParentDir | Component::Normal(_) => break,
+            }
+        }
+        (prefix, has_root)
+    };
+
+    let (left_prefix, left_has_root) = root(left);
+    let (right_prefix, right_has_root) = root(right);
+    prefixes_match(left_prefix.as_ref(), right_prefix.as_ref()) && left_has_root == right_has_root
+}
+
+fn prefixes_match(left: Option<&OsString>, right: Option<&OsString>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => prefixes_equal(left, right),
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
+fn prefixes_equal(left: &OsString, right: &OsString) -> bool {
+    left.to_string_lossy()
+        .eq_ignore_ascii_case(&right.to_string_lossy())
+}
+
+#[cfg(not(windows))]
+fn prefixes_equal(left: &OsString, right: &OsString) -> bool {
+    left == right
+}
+
+fn normal_components(path: &Path) -> Vec<OsString> {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Normal(value) => Some(value.to_os_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 pub fn find_executable(cmd: &str) -> Option<PathBuf> {
@@ -114,4 +277,117 @@ fn check_path(p: PathBuf) -> Option<PathBuf> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lexical_normalization_collapses_current_and_parent_components() {
+        assert_eq!(
+            normalize_lexical(Path::new("alpha/./beta/../gamma")),
+            PathBuf::from("alpha/gamma")
+        );
+        assert_eq!(
+            normalize_lexical(Path::new("../../alpha/../beta")),
+            PathBuf::from("../../beta")
+        );
+    }
+
+    #[test]
+    fn lexical_normalization_stays_at_the_filesystem_root() {
+        let cwd = std::env::current_dir().expect("current directory");
+        let mut root = PathBuf::new();
+        for component in cwd.components() {
+            match component {
+                Component::Prefix(prefix) => root.push(prefix.as_os_str()),
+                Component::RootDir => root.push(component.as_os_str()),
+                _ => break,
+            }
+        }
+
+        let mut above_root = root.clone();
+        above_root.push("..");
+        above_root.push("..");
+        above_root.push("child");
+        assert_eq!(normalize_lexical(&above_root), root.join("child"));
+    }
+
+    #[test]
+    fn absolute_resolves_relative_paths_against_the_supplied_directory() {
+        let cwd = std::env::current_dir().expect("current directory");
+        assert_eq!(
+            absolute(Path::new("alpha/../beta"), &cwd).expect("absolute path"),
+            normalize_lexical(&cwd.join("beta"))
+        );
+    }
+
+    #[test]
+    fn relative_paths_are_computed_from_the_shared_components() {
+        let cwd = std::env::current_dir().expect("current directory");
+        assert_eq!(
+            relative(Path::new("alpha/beta"), Path::new("alpha/gamma"), &cwd)
+                .expect("relative path"),
+            PathBuf::from("../beta")
+        );
+        assert_eq!(
+            relative(Path::new("alpha/beta"), Path::new("alpha/beta"), &cwd).expect("same path"),
+            PathBuf::from(".")
+        );
+    }
+
+    #[test]
+    fn safe_join_accepts_internal_parent_components() {
+        let cwd = std::env::current_dir().expect("current directory");
+        let parts = [PathBuf::from("child/../file")];
+        assert_eq!(
+            safe_join(Path::new("base"), &parts, &cwd).expect("safe join"),
+            PathBuf::from("base/file")
+        );
+    }
+
+    #[test]
+    fn safe_join_rejects_escape_and_rooted_components() {
+        let cwd = std::env::current_dir().expect("current directory");
+        assert!(safe_join(Path::new("base"), &[PathBuf::from("../base/file")], &cwd).is_err());
+        assert!(
+            safe_join(
+                Path::new("base"),
+                &[PathBuf::from(std::path::MAIN_SEPARATOR.to_string())],
+                &cwd
+            )
+            .is_err()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn relative_paths_reject_different_windows_drives() {
+        let cwd = std::env::current_dir().expect("current directory");
+        assert!(relative(Path::new(r"C:\alpha"), Path::new(r"D:\alpha"), &cwd).is_err());
+        assert!(
+            relative(
+                Path::new(r"\\server\share-a\alpha"),
+                Path::new(r"\\server\share-b\alpha"),
+                &cwd
+            )
+            .is_err()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn relative_paths_match_drive_letters_without_case() {
+        let cwd = std::env::current_dir().expect("current directory");
+        assert_eq!(
+            relative(
+                Path::new(r"c:\alpha\beta"),
+                Path::new(r"C:\alpha\gamma"),
+                &cwd
+            )
+            .expect("relative path"),
+            PathBuf::from("..").join("beta")
+        );
+    }
 }
