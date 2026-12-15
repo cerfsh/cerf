@@ -2,7 +2,6 @@ use super::duration;
 use super::usage_error;
 use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
-use std::io::Write as _;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "time.sleep",
@@ -17,7 +16,6 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
         Err(message) => return usage_error(COMMAND_INFO.name, message),
     };
 
-    let _ = std::io::stdout().flush();
     std::thread::sleep(sleep_for);
     (ExecutionResult::KeepRunning, 0)
 }
