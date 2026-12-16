@@ -156,6 +156,115 @@ fn all_network_commands_are_registered() {
 }
 
 #[test]
+fn all_path_commands_are_registered() {
+    for name in [
+        "path.join",
+        "path.base",
+        "path.dir",
+        "path.ext",
+        "path.abs",
+        "path.rel",
+    ] {
+        let output = cerf()
+            .args(["-c", &format!("sys.type {name}")])
+            .output()
+            .expect("run cerf");
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("is a shell builtin"),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+#[test]
+fn path_commands_return_components_and_relative_paths() {
+    let output = cerf()
+        .args([
+            "-c",
+            "path.join base child/../file; path.base alpha/beta.tar.gz; path.dir alpha/beta.tar.gz; path.ext alpha/beta.tar.gz; path.ext .profile; path.rel alpha/beta alpha/gamma; path.rel alpha/beta",
+        ])
+        .output()
+        .expect("run cerf");
+
+    let expected = [
+        std::path::PathBuf::from("base")
+            .join("file")
+            .display()
+            .to_string(),
+        "beta.tar.gz".to_string(),
+        "alpha".to_string(),
+        "gz".to_string(),
+        String::new(),
+        std::path::PathBuf::from("..")
+            .join("beta")
+            .display()
+            .to_string(),
+        std::path::PathBuf::from("alpha")
+            .join("beta")
+            .display()
+            .to_string(),
+    ]
+    .join("\n");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{expected}\n")
+    );
+}
+
+#[test]
+fn path_abs_normalizes_and_safe_join_rejects_escape() {
+    let output = cerf()
+        .args(["-c", "path.abs alpha/../beta"])
+        .output()
+        .expect("run cerf");
+    let expected = std::env::current_dir()
+        .expect("current directory")
+        .join("beta")
+        .display()
+        .to_string();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{expected}\n")
+    );
+
+    let output = cerf()
+        .args(["-c", "path.join base ../outside"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("escapes its base"));
+}
+
+#[test]
+fn path_builtins_work_in_pipelines_and_redirects() {
+    let output = cerf()
+        .args(["-c", "path.base alpha/beta | str.trim"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "beta\n");
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let redirected = directory.path().join("absolute.txt");
+    let command = format!("path.abs alpha/../beta > '{}'", redirected.display());
+    let output = cerf().args(["-c", &command]).output().expect("run cerf");
+    let expected = std::env::current_dir()
+        .expect("current directory")
+        .join("beta")
+        .display()
+        .to_string();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        std::fs::read_to_string(redirected).expect("redirected output"),
+        format!("{expected}\n")
+    );
+}
+
+#[test]
 fn net_req_sends_a_body_through_the_isolated_builtin() {
     use std::io::{Read, Write};
     use std::net::TcpListener;

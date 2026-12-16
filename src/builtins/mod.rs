@@ -19,6 +19,7 @@ pub mod kill_cmd;
 pub mod local;
 pub mod mapfile;
 pub mod net;
+pub mod path;
 pub mod printf;
 pub mod read;
 pub mod registry;
