@@ -16,6 +16,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `path.*` builtins for lexical path manipulation: `path.join`, `path.base`,
+  `path.dir`, `path.ext`, `path.abs`, and `path.rel`. `path.join` joins
+  relative parts beneath a base and rejects rooted or escaping parts;
+  `path.base`, `path.dir`, and `path.ext` print path components; `path.abs`
+  and `path.rel` normalize paths lexically without requiring them to exist
+  or resolving symlinks, `path.rel` takes an optional origin directory
+  defaulting to the current directory, and operands expand a leading `~`.
 - `time.now` prints the current date and time as local or UTC ISO 8601,
   Unix epoch seconds, or a custom strftime format.
 - `time.sleep` pauses for `ms`, `s`, and `m` durations, accepts fractions and
