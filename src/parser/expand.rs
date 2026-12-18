@@ -20,7 +20,11 @@ pub fn expand_vars(
 /// local scopes pushed by function calls.
 pub fn expand_vars_in_state(input: &str, state: &crate::engine::state::ShellState) -> String {
     expand_vars_with(input, |name| {
-        state.get_var(name).map(|v| v.value.as_string())
+        if name == "?" {
+            Some(state.last_status.to_string())
+        } else {
+            state.get_var(name).map(|v| v.value.as_string())
+        }
     })
 }
 
@@ -65,8 +69,8 @@ where
                 }
                 result.push_str(&lookup(&var_name).unwrap_or_default());
             }
-            // Positional and special parameters: `$1`, `$#`, `$@`, `$*`.
-            Some(&c) if c.is_ascii_digit() || matches!(c, '#' | '@' | '*') => {
+            // Positional and special parameters: `$1`, `$#`, `$@`, `$*`, `$?`.
+            Some(&c) if c.is_ascii_digit() || matches!(c, '#' | '@' | '*' | '?') => {
                 chars.next();
                 let value = lookup(&c.to_string()).unwrap_or_else(|| {
                     // `$#` is 0 when no positional parameters exist.

@@ -11,6 +11,6 @@ pub mod state;
 // Re-export the public API so that external code (`main.rs`, `builtins/`)
 // can continue to use `engine::ShellState`, `engine::ExecutionResult`, etc.
 pub use execution::execute_list;
-pub(crate) use execution::{execute_external, execute_isolated};
+pub(crate) use execution::{capture_prompt, execute_external, execute_isolated};
 pub use path::{expand_home, find_executable};
 pub use state::{ExecutionResult, JobState, ShellState};

@@ -86,12 +86,24 @@ fn internal_command(name: &str, args: &[String], private_pipe: bool) -> Command 
     command
 }
 
+/// Keep exported shell variables authoritative when a child is launched.
+/// `current_dir` on a `Command` does not rewrite an inherited PWD, so relying
+/// only on the process environment can give prompt managers a stale path.
+fn apply_exported_env(command: &mut Command, state: &ShellState) {
+    for (name, variable) in &state.variables {
+        if variable.exported {
+            command.env(name, variable.value.as_string());
+        }
+    }
+}
+
 pub(crate) fn execute_isolated(
     name: &str,
     args: &[String],
     state: &mut ShellState,
 ) -> (ExecutionResult, i32) {
-    let command = internal_command(name, args, false);
+    let mut command = internal_command(name, args, false);
+    apply_exported_env(&mut command, state);
     let cmd = crate::parser::SimpleCommand {
         assignments: Vec::new(),
         name: Some(Arg::plain(name)),
@@ -137,6 +149,7 @@ pub(crate) fn execute_external(
     let mut command = Command::new(&resolved);
 
     command.args(args);
+    apply_exported_env(&mut command, state);
 
     let cmd = crate::parser::SimpleCommand {
         assignments: Vec::new(),
@@ -671,6 +684,16 @@ fn execute_process(
 /// ownership of the terminal. Stdout is captured; stdin and stderr are
 /// inherited, matching ordinary command substitution.
 pub(crate) fn execute_capture(entries: &[CommandEntry], state: &mut ShellState) -> (String, i32) {
+    capture_output(entries, state, Stdio::inherit())
+}
+
+/// Prompt rendering must never read input intended for the next REPL command.
+/// The snapshot and pipe still provide the usual isolated substitution state.
+pub(crate) fn capture_prompt(entries: &[CommandEntry], state: &ShellState) -> (String, i32) {
+    capture_output(entries, state, Stdio::null())
+}
+
+fn capture_output(entries: &[CommandEntry], state: &ShellState, stdin: Stdio) -> (String, i32) {
     let script = crate::engine::script::format_list(entries);
     if script.trim().is_empty() {
         return (String::new(), 0);
@@ -687,7 +710,7 @@ pub(crate) fn execute_capture(entries: &[CommandEntry], state: &mut ShellState) 
             return (String::new(), 1);
         }
     };
-    command.stdin(Stdio::inherit());
+    command.stdin(stdin);
     command.stdout(Stdio::piped());
     command.stderr(Stdio::inherit());
 
@@ -839,6 +862,7 @@ fn execute_simple(
                 None => (name.as_str(), args.as_slice()),
             };
             let mut command = internal_command(launch_name, launch_args, false);
+            apply_exported_env(&mut command, state);
             command.envs(assignments.iter().map(|(key, value)| (key, value)));
             // Background builtins run in a child process, so hand them a
             // launch-time copy of the variables and options.
@@ -897,6 +921,7 @@ fn execute_simple(
         let mut command = Command::new(&resolved);
 
         command.args(&args);
+        apply_exported_env(&mut command, state);
         command.envs(assignments.iter().map(|(key, value)| (key, value)));
 
         if let Err(error) = apply_command_io(&mut command, &cmd.redirects, pipeline, state) {

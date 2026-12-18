@@ -713,10 +713,10 @@ fn init_env_vars() -> HashMap<String, String> {
         vars.insert("SHELL".to_string(), path.to_string_lossy().to_string());
     }
 
-    // 5. Ensure PWD is set
-    if !vars.contains_key("PWD")
-        && let Ok(cwd) = std::env::current_dir()
-    {
+    // 5. Keep PWD tied to the process working directory. A launcher can set
+    // `current_dir` without rewriting the inherited environment's PWD, which
+    // would otherwise give prompt managers a stale directory.
+    if let Ok(cwd) = std::env::current_dir() {
         vars.insert("PWD".to_string(), cwd.to_string_lossy().to_string());
     }
 

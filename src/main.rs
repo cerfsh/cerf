@@ -1,6 +1,7 @@
 mod builtins;
 mod engine;
 mod parser;
+mod prompt;
 mod signals;
 
 use engine::ShellState;
@@ -156,11 +157,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Rustyline's Unix renderer uses styled prompts when a highlighter exists.
+    // The unit helper supplies an identity highlighter; layout uses raw text.
+    rl.set_helper(Some(()));
 
     #[cfg(windows)]
     start_iocp_receiver(&mut state);
 
     let mut input_buffer = String::new();
+    let mut prompts = prompt::PromptEngine::default();
     let mut shell_status = 0u8;
     loop {
         // Poll for any background jobs that have finished.
@@ -170,18 +175,17 @@ fn main() -> ExitCode {
         #[cfg(unix)]
         engine::job_control::restore_terminal(&state);
 
-        let prompt = if input_buffer.is_empty() {
-            expand_prompt(
-                &state
-                    .get_var_string("PS1")
-                    .unwrap_or_else(|| "\\u@\\h:\\w\\$ ".to_string()),
-            )
+        let kind = if input_buffer.is_empty() {
+            prompt::PromptKind::Primary
         } else {
-            expand_prompt(
-                &state
-                    .get_var_string("PS2")
-                    .unwrap_or_else(|| "> ".to_string()),
-            )
+            prompt::PromptKind::Continuation
+        };
+        let prompt = match prompts.prepare(kind, &mut state) {
+            Ok(prompt) => prompt,
+            Err(code) => {
+                shell_status = code as u8;
+                break;
+            }
         };
 
         let readline = rl.readline(&prompt);
@@ -219,25 +223,23 @@ fn main() -> ExitCode {
                 let _ = rl.add_history_entry(&input);
                 state.add_history(&input);
 
-                if let Some(entries) = parser::parse_pipeline(&input, &state.variables) {
-                    let (result, code) = engine::execute_list(entries, &mut state);
-                    if let engine::ExecutionResult::Exit = result {
-                        shell_status = code as u8;
-                        break;
-                    }
+                let (result, code) = execute_interactive(&input, &mut prompts, &mut state);
+                if let engine::ExecutionResult::Exit = result {
+                    shell_status = code as u8;
+                    break;
                 }
             }
             Err(ReadlineError::Interrupted) => {
                 input_buffer.clear();
+                state.last_status = 130;
                 continue;
             }
             Err(ReadlineError::Eof) => {
                 if !input_buffer.is_empty() {
                     let input = input_buffer.trim().to_string();
                     input_buffer.clear();
-                    if let Some(entries) = parser::parse_pipeline(&input, &state.variables) {
-                        let _ = engine::execute_list(entries, &mut state);
-                    }
+                    let (_, code) = execute_interactive(&input, &mut prompts, &mut state);
+                    shell_status = code as u8;
                 }
                 println!("exit");
                 break;
@@ -249,6 +251,35 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::from(shell_status)
+}
+
+/// One accepted REPL input is one lifecycle event, even when it contains
+/// functions, loops, pipelines, or multiple command-list entries.
+fn execute_interactive(
+    input: &str,
+    prompts: &mut prompt::PromptEngine,
+    state: &mut ShellState,
+) -> (engine::ExecutionResult, i32) {
+    use builtins::eval::{ParsedSource, parse_source};
+    use engine::ExecutionResult;
+
+    let entries = match parse_source(input, state) {
+        ParsedSource::Commands(entries) => entries,
+        ParsedSource::Empty => return (ExecutionResult::KeepRunning, state.last_status),
+        ParsedSource::Invalid => {
+            state.last_status = 2;
+            return (ExecutionResult::KeepRunning, 2);
+        }
+    };
+    let started = match prompts.begin_command(input, state) {
+        Ok(started) => started,
+        Err(code) => return (ExecutionResult::Exit, code),
+    };
+    let (result, code) = engine::execute_list(entries, state);
+    if let Err(exit_code) = prompts.finish_command(started, code, state) {
+        return (ExecutionResult::Exit, exit_code);
+    }
+    (result, code)
 }
 
 fn run_internal_builtin(name: &str, args: &[String]) -> i32 {
@@ -330,6 +361,12 @@ fn apply_internal_snapshot(state: &mut ShellState) -> bool {
                 for (key, value) in env::vars_os() {
                     let key = key.to_string_lossy().into_owned();
                     let value = value.to_string_lossy().into_owned();
+                    // PWD describes the directory in which this child was
+                    // launched. Keep the snapshot's value when the parent
+                    // was started with a stale inherited PWD.
+                    if key == "PWD" {
+                        continue;
+                    }
                     match state.variables.get_mut(&key) {
                         Some(var) if var.exported => {
                             var.value = engine::state::VarValue::String(value);
@@ -374,46 +411,6 @@ fn source_profile(state: &mut ShellState) {
             builtins::source::run(&[path_str], state);
         }
     }
-}
-
-fn expand_prompt(prompt: &str) -> String {
-    let mut result = prompt.to_string();
-
-    if result.contains("\\u") {
-        let user = std::env::var("USER")
-            .or_else(|_| std::env::var("USERNAME"))
-            .unwrap_or_else(|_| "user".to_string());
-        result = result.replace("\\u", &user);
-    }
-
-    if result.contains("\\h") {
-        let host = sysinfo::System::host_name().unwrap_or_else(|_| "localhost".to_string());
-        let short_host = host.split('.').next().unwrap_or("localhost");
-        result = result.replace("\\h", short_host);
-    }
-
-    if result.contains("\\w") {
-        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let mut cwd_str = cwd.display().to_string();
-        if let Some(home) = dirs::home_dir()
-            && cwd.starts_with(&home)
-            && let Ok(relative) = cwd.strip_prefix(&home)
-        {
-            cwd_str = if relative.as_os_str().is_empty() {
-                "~".to_string()
-            } else {
-                format!("~{}{}", std::path::MAIN_SEPARATOR, relative.display())
-            };
-        }
-        result = result.replace("\\w", &cwd_str);
-    }
-
-    if result.contains("\\$") {
-        let is_root = std::env::var("UID").unwrap_or_default() == "0";
-        result = result.replace("\\$", if is_root { "#" } else { "$" });
-    }
-
-    result
 }
 
 #[cfg(test)]
