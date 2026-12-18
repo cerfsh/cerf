@@ -3198,3 +3198,206 @@ fn background_blocks_and_pipeline_functions_inherit_unexported_state() {
         String::from_utf8_lossy(&function.stderr)
     );
 }
+
+fn interactive_prompt_session(
+    directory: &std::path::Path,
+    profile: &str,
+    input: &str,
+) -> std::process::Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let home = directory.join("home");
+    std::fs::create_dir_all(&home).expect("create isolated home");
+    std::fs::write(home.join(".cerfrc"), profile).expect("write isolated profile");
+    let mut child = cerf()
+        .current_dir(directory)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("TERM", "dumb")
+        .env("PS1", "")
+        .env("PS2", "")
+        .env_remove("PROMPT_COMMAND")
+        .env_remove("CERF_PREEXEC")
+        .env_remove("CERF_POSTEXEC")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn interactive cerf");
+    child
+        .stdin
+        .take()
+        .expect("interactive stdin")
+        .write_all(input.as_bytes())
+        .expect("write interactive commands");
+
+    // Bound the wait so a prompt command accidentally reading the terminal
+    // cannot hang the suite. These sessions produce only a few short lines.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if child.try_wait().expect("poll interactive cerf").is_some() {
+            return child.wait_with_output().expect("collect interactive cerf");
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let output = child.wait_with_output().expect("collect timed out cerf");
+            panic!("interactive prompt session timed out: {output:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn script_mode_does_not_run_interactive_prompt_hooks() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    std::fs::write(directory.path().join(".cerfrc"), "io.echo profile-ran\n")
+        .expect("write profile");
+    let output = cerf()
+        .args(["-c", "io.echo script"])
+        .current_dir(directory.path())
+        .env("HOME", directory.path())
+        .env("USERPROFILE", directory.path())
+        .env("PS1", "$(fs.touch prompt-ran)")
+        .env("PROMPT_COMMAND", "io.echo prompt-hook-ran")
+        .env("CERF_PREEXEC", "io.echo preexec-ran")
+        .env("CERF_POSTEXEC", "io.echo postexec-ran")
+        .output()
+        .expect("run script cerf");
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"script\n", "{output:?}");
+    assert!(!directory.path().join("prompt-ran").exists());
+}
+
+#[test]
+fn interactive_prompt_hooks_preserve_status_and_keep_mutations() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let profile = r#"
+SEEN=initial
+func prompt_first { io.echo "prompt:$CERF_STATUS:$SEEN"; SEEN=prompt; test.false };
+func prompt_second { io.echo "prompt-second:$SEEN"; test.true };
+env.declare -a 'PROMPT_COMMAND=(prompt_first prompt_second)'
+CERF_PREEXEC='io.echo "pre:$CERF_STATUS"; SEEN=pre; test.false'
+CERF_POSTEXEC='io.echo "post:$CERF_STATUS"; SEEN=post; test.false'
+"#;
+    let output = interactive_prompt_session(
+        directory.path(),
+        profile,
+        "test.false\nio.echo \"body:$?:$SEEN\"\n",
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+        "prompt:0:initial\nprompt-second:prompt\npre:0\npost:1\nprompt:1:post\n\
+         prompt-second:prompt\npre:1\nbody:1:pre\npost:0\nprompt:0:post\n\
+         prompt-second:prompt\nexit\n",
+        "{output:?}"
+    );
+}
+
+#[test]
+fn interactive_prompt_hooks_run_once_for_complete_top_level_input() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let profile = r#"
+PROMPT_COMMAND='io.echo primary'
+CERF_PREEXEC='io.echo pre'
+CERF_POSTEXEC='io.echo post'
+"#;
+    let output = interactive_prompt_session(
+        directory.path(),
+        profile,
+        "if test.true {\nio.echo first\nio.echo second\n}\n",
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+        "primary\npre\nfirst\nsecond\npost\nprimary\nexit\n",
+        "{output:?}"
+    );
+}
+
+#[test]
+fn prompt_substitutions_use_null_stdin_and_isolate_shell_state() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    std::fs::create_dir(directory.path().join("sub")).expect("create child directory");
+    let profile = r#"
+X=parent
+func render_prompt {
+    io.read ignored
+    io.echo "$X" > prompt-snapshot
+    X=child
+    dir.cd sub
+    io.echo '$(fs.touch reparsed-marker)'
+};
+PS1='$(render_prompt)'
+"#;
+    let output = interactive_prompt_session(
+        directory.path(),
+        profile,
+        "io.echo \"body:$X\"\nfs.touch parent-directory\n",
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+        "$(fs.touch reparsed-marker)body:parent\n$(fs.touch reparsed-marker)$(fs.touch reparsed-marker)exit\n",
+        "{output:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("prompt-snapshot"))
+            .expect("prompt command inherited the profile function and unexported variable")
+            .trim_end(),
+        "parent"
+    );
+    assert!(directory.path().join("parent-directory").exists());
+    assert!(!directory.path().join("sub/parent-directory").exists());
+    assert!(!directory.path().join("reparsed-marker").exists());
+    assert!(!directory.path().join("sub/reparsed-marker").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn external_prompt_command_receives_previous_status_and_current_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let manager = directory.path().join("prompt-fixture");
+    std::fs::write(
+        &manager,
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> \"$PROMPT_LOG\"\n\
+         printf '\\033[32mλ\\033[0m\\n\\n'\n",
+    )
+    .expect("write prompt manager fixture");
+    std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o755))
+        .expect("make prompt fixture executable");
+    std::fs::create_dir(directory.path().join("sub")).expect("create child directory");
+    let profile = format!(
+        "PATH='{}':$PATH\nenv.declare -x 'PROMPT_LOG={}'\n\
+         PS1='$(prompt-fixture $CERF_STATUS $PWD)'\n",
+        directory.path().display(),
+        directory.path().join("manager.log").display()
+    );
+    let output = interactive_prompt_session(directory.path(), &profile, "test.false\ndir.cd sub\n");
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let log = std::fs::read_to_string(directory.path().join("manager.log"))
+        .expect("external prompt manager was invoked");
+    let cwd = directory
+        .path()
+        .canonicalize()
+        .expect("canonical directory");
+    assert_eq!(
+        log,
+        format!(
+            "0|{}\n1|{}\n0|{}\n",
+            cwd.display(),
+            cwd.display(),
+            cwd.join("sub").display()
+        ),
+        "{output:?}"
+    );
+}
