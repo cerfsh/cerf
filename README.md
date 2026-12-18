@@ -87,6 +87,77 @@ matching Cerf's variable expansion; quote it to suppress globbing. Captured
 output is never re-parsed as syntax. Arithmetic expansion `$((...))` and
 legacy backtick substitution are not supported.
 
+## Interactive Prompts
+
+Configure prompts in `~/.cerfrc`, which is sourced for interactive sessions.
+`PS1` defaults to `\u@\h:\w\$ `; `PS2` defaults to `> ` and is used while
+reading an incomplete command. Use single quotes to defer expansion until the
+prompt is displayed:
+
+```cerf
+PS1='\u@\h \w [\?]\$ '
+PS2='continue> '
+```
+
+Templates support shell variables (`$VAR`, `${VAR}`, `$?`, and `${?}`) and
+`$(Cerf commands)`. Expansion is a single pass: inserted variable values and
+command output stay literal, including any `$` or backslash sequences they
+contain. Prompt substitutions run with an isolated snapshot of shell state,
+receive null standard input, and trim trailing newlines from captured output.
+A failed substitution may contribute an empty string; it does not exit the
+shell or replace the preceding command's status. `$?` and `${?}` also work in
+ordinary shell commands; `$$` retains Cerf's literal-dollar meaning, not a PID.
+
+| Escape | Value |
+| --- | --- |
+| `\u`, `\h`, `\H` | User name, short host name, full host name |
+| `\w`, `\W` | Working directory with home abbreviated as `~`, final directory component |
+| `\s`, `\v`, `\V` | Shell name, short version, full version |
+| `\d`, `\t`, `\T`, `\@`, `\A` | Date, 24-hour time with seconds, 12-hour time with seconds, 12-hour time with AM/PM, 24-hour hours and minutes |
+| `\D{format}` | Date/time using a strftime format, for example `\D{%Y-%m-%d}` |
+| `\j`, `\#`, `\!`, `\?` | Active job count, interactive command number, next history entry number, last status |
+| `\$` | `#` for root, otherwise `$` |
+| `\n`, `\r`, `\e`, `\a`, `\\` | Newline, carriage return, escape, bell, literal backslash |
+| `\[`, `\]` | Compatibility delimiters for nonprinting sequences; no GNU prompt markers are emitted |
+| `\NNN` | A character specified by up to three octal digits |
+
+Unknown escapes and unclosed constructs remain literal. For colors, a template
+such as `PS1='\e[32m\w\e[0m\$ '` resets styling before input begins. Rustyline
+receives separate raw text for width measurement and styled text for display.
+Numeric/semicolon CSI SGR color/style sequences are preserved. OSC sequences,
+including hyperlinks, and terminal cursor controls are removed so their text
+stays aligned with the editor.
+
+`PROMPT_COMMAND` runs before each primary PS1 prompt, and `CERF_PREEXEC` /
+`CERF_POSTEXEC` run before/after successfully parsed, nonblank top-level input.
+Each may be a string of Cerf code or an array of Cerf snippets. Hooks execute in
+the current shell: variable, function, alias, and directory changes persist,
+while the preceding command's status is preserved. An explicit `sys.exit` is
+honored. Templates and hook settings are read again each cycle; hooks do not run
+for PS2, nested execution, `-c`, or internal child modes.
+
+The following ordinary shell variables provide prompt and hook context. They
+are available to template expansion and inherited state snapshots. Pass them to
+external programs through arguments or command-prefix environment assignments:
+
+| Variable | Value |
+| --- | --- |
+| `CERF_STATUS` | Last command status |
+| `CERF_CMD_DURATION` | Integer milliseconds spent executing the command, excluding hooks; initially `0`, and background commands measure launch time only |
+| `CERF_JOBS` | Running and stopped job count, excluding completed jobs |
+| `CERF_LAST_COMMAND` | Current input in preexec; most recently executed input afterwards |
+| `CERF_COMMAND_NUMBER` | Interactive command count, starting at `0` and incremented for accepted commands |
+
+For an external prompt renderer such as Starship, put this in `~/.cerfrc`:
+
+```cerf
+PS1='$(starship prompt --status=$? --cmd-duration=$CERF_CMD_DURATION --jobs=$CERF_JOBS)'
+```
+
+This invokes the renderer directly with Cerf's context. Bash/Zsh initialization
+scripts are not compatible Cerf setup code; this integration does not provide
+manager-specific native hooks, right prompts, or asynchronous rendering.
+
 ## Network Commands
 
 The `net.*` builtins are available for local and scripted networking. Commands that open listeners bind to `127.0.0.1` by default. Use `--bind 0.0.0.0` or `--bind ::` deliberately when exposing a service.

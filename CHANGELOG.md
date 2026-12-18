@@ -31,6 +31,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `time.elapsed` runs shell code in the current shell, preserves its standard
   output and exit status, and reports wall-clock execution time to standard
   error without waiting for background jobs.
+- Interactive `PS1`/`PS2` templates expand variables, status, isolated command
+  substitutions, and rich prompt escapes in a single pass. Portable ANSI
+  styles use Rustyline's separate raw/styled prompt views for correct visible
+  width; the default templates are unchanged.
+- `PROMPT_COMMAND`, `CERF_PREEXEC`, and `CERF_POSTEXEC` accept Cerf snippets or
+  arrays of snippets, preserve command status, and retain current-shell state
+  changes. Prompt context variables expose status, execution duration, active
+  jobs, last command, and interactive command count for templates, hooks, and
+  direct external prompt renderers.
+- `$?` and `${?}` expand the last command status throughout shell code and
+  inherited state snapshots; `$$` keeps its literal-dollar meaning.
 
 ### Removed
 
