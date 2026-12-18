@@ -1,6 +1,6 @@
 [metadata]
 bin = "cerf"
-version = "0.5.0"
+version = "0.6.0"
 repository = "https://github.com/cerfsh/cerf"
 toolchain = "1.100.0"
 
