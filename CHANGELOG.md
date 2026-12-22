@@ -14,6 +14,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
 ### Added
 
 - `path.*` builtins for lexical path manipulation: `path.join`, `path.base`,
@@ -440,7 +442,8 @@ tracked in detail.
   brace-style control flow, functions, variables, aliases, globbing, history,
   job control, and Windows/Unix support.
 
-[Unreleased]: https://github.com/cerfsh/cerf/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/cerfsh/cerf/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/cerfsh/cerf/releases/tag/v0.6.0
 [0.5.0]: https://github.com/cerfsh/cerf/releases/tag/v0.5.0
 [0.4.0]: https://github.com/cerfsh/cerf/releases/tag/v0.4.0
 [0.3.3]: https://github.com/cerfsh/cerf/releases/tag/v0.3.3
