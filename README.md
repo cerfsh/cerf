@@ -76,9 +76,9 @@ echo $X                 # parent
 (cd src; ls)            # directory change stays in the child
 
 # Capture output in arguments, assignments, redirects, or command names
-today=$(date +%F)
+today=$(time.now -f %F)
 echo "Today is $today"
-echo "Kernel: $(uname -s)"
+echo "Kernel: $(sys.info -s)"
 echo report > $(echo report.txt)
 ```
 
