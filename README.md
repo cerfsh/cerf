@@ -287,6 +287,19 @@ time.elapsed 'io.echo start; time.sleep 100ms; io.echo done'
 
 `time.elapsed` joins its arguments with spaces and executes the resulting shell code in the current shell, so state changes persist. It preserves the code's standard output and exit status, prints `elapsed: <seconds>s` with microsecond precision to standard error, and does not wait for background jobs. Command separators must be part of a quoted argument; literal brace blocks are not accepted as arguments.
 
+## System Information
+
+`sys.info` prints kernel and platform information with the same fields and
+flags as `uname`. With no flag it prints the kernel name; flags can be combined
+(`-snrvm`) or written in long form (`--kernel-name`), and `-a` prints all
+fields in `uname` order. `uname` is a default alias for `sys.info`.
+
+```cerf
+sys.info
+sys.info -sr
+sys.info -a
+```
+
 ## Scripting Best Practices
 
 When writing scripts for Cerf, it is recommended to use the **namespaced command syntax** (e.g., `dir.cd` instead of `cd`).
@@ -296,6 +309,7 @@ Most common commands in Cerf are actually aliases to their namespaced counterpar
 - `pwd` → `dir.pwd`
 - `echo` → `io.echo`
 - `exit` → `sys.exit`
+- `uname` → `sys.info`
 
 ### Why use Namespaces?
 

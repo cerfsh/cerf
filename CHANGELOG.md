@@ -14,6 +14,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- `sys.info` prints kernel and platform information using `uname`-compatible
+  fields and flags (`-a`, `-s`, `-n`, `-r`, `-v`, `-m`, `-p`, `-i`, `-o`, and
+  their long forms), with `uname` as a default alias.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

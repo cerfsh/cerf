@@ -179,6 +179,109 @@ fn all_path_commands_are_registered() {
 }
 
 #[test]
+fn system_info_command_is_registered_with_uname_alias() {
+    let builtin = cerf()
+        .args(["-c", "sys.type sys.info"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(builtin.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&builtin.stdout).contains("is a shell builtin"),
+        "{}",
+        String::from_utf8_lossy(&builtin.stdout)
+    );
+
+    let alias = cerf()
+        .args(["-c", "sys.type uname"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(alias.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&alias.stdout).contains("is aliased to `sys.info`"),
+        "{}",
+        String::from_utf8_lossy(&alias.stdout)
+    );
+}
+
+#[test]
+fn system_info_reports_fields_and_rejects_bad_arguments() {
+    let run = |script: &str| cerf().args(["-c", script]).output().expect("run cerf");
+    let text = |output: &std::process::Output| {
+        String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches(['\r', '\n'])
+            .to_string()
+    };
+
+    let default = run("sys.info");
+    assert_eq!(default.status.code(), Some(0), "{default:?}");
+    assert_eq!(text(&default), text(&run("sys.info -s")));
+
+    let fields =
+        ["-s", "-n", "-r", "-v", "-m"].map(|flag| text(&run(&format!("sys.info {}", flag))));
+    assert!(fields.iter().all(|field| !field.is_empty()));
+    let combined = run("sys.info -snrvm");
+    assert_eq!(combined.status.code(), Some(0), "{combined:?}");
+    assert_eq!(text(&combined), fields.join(" "));
+
+    for script in ["sys.info --bogus", "sys.info -z", "sys.info operand"] {
+        let output = run(script);
+        assert_eq!(output.status.code(), Some(2), "{script}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("cerf: sys.info:"),
+            "{script}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let help = run("sys.info --help");
+    assert_eq!(help.status.code(), Some(0), "{help:?}");
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--kernel-name"));
+
+    let version = run("sys.info --version");
+    assert_eq!(version.status.code(), Some(0), "{version:?}");
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with("sys.info (cerf) "));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn system_info_matches_gnu_uname_output_on_linux() {
+    let selections = [
+        vec![],
+        vec!["-s"],
+        vec!["-n"],
+        vec!["-r"],
+        vec!["-v"],
+        vec!["-m"],
+        vec!["-p"],
+        vec!["-i"],
+        vec!["-o"],
+        vec!["-r", "-s"],
+        vec!["-snrvmpio"],
+        vec!["-a"],
+    ];
+
+    for flags in selections {
+        let Ok(expected) = Command::new("uname").args(&flags).output() else {
+            return;
+        };
+        assert!(expected.status.success(), "uname {flags:?} failed");
+        let script = if flags.is_empty() {
+            "sys.info".to_string()
+        } else {
+            format!("sys.info {}", flags.join(" "))
+        };
+        let output = cerf().args(["-c", &script]).output().expect("run cerf");
+        assert_eq!(
+            output.stdout,
+            expected.stdout,
+            "{script}: stderr was {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(0), "{script}");
+    }
+}
+
+#[test]
 fn path_commands_return_components_and_relative_paths() {
     let output = cerf()
         .args([
