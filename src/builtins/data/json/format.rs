@@ -65,7 +65,8 @@ fn write_pretty(value: &JsonValue, output: &mut String, depth: usize) {
 }
 
 fn write_indent(output: &mut String, depth: usize) {
-    for _ in 0..depth {
+    const MAX_INDENT_DEPTH: usize = 16;
+    for _ in 0..depth.min(MAX_INDENT_DEPTH) {
         output.push_str("  ");
     }
 }
@@ -159,6 +160,21 @@ mod tests {
             "{\n  \"a\": [\n    1,\n    {}\n  ],\n  \"b\": []\n}"
         );
         assert_eq!(pretty(&parse_document(b"[]").expect("valid")), "[]");
+    }
+
+    #[test]
+    fn pretty_indentation_is_capped_for_deep_documents() {
+        let mut document = JsonValue::Null;
+        for _ in 0..40 {
+            document = JsonValue::Array(vec![document]);
+        }
+        let rendered = pretty(&document);
+        let max_indent = rendered
+            .lines()
+            .map(|line| line.len() - line.trim_start().len())
+            .max()
+            .expect("rendered output has lines");
+        assert_eq!(max_indent, 32);
     }
 
     #[test]
