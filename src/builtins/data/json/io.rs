@@ -3,19 +3,26 @@ use std::io::{Read, Write};
 
 /// Read the one input document. No operand and `-` both mean standard input.
 pub fn read_input(file: Option<&str>) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
     match file {
-        None | Some("-") => {
-            std::io::stdin()
-                .lock()
-                .read_to_end(&mut bytes)
-                .map_err(|error| Error::io(format!("cannot read standard input: {error}")))?;
-        }
-        Some(path) => {
-            bytes = std::fs::read(path)
-                .map_err(|error| Error::io(format!("cannot read {path:?}: {error}")))?;
-        }
+        None => read_stdin(),
+        Some(source) => read_source(source),
     }
+}
+
+/// Read a named layer. `-` means standard input.
+pub fn read_source(source: &str) -> Result<Vec<u8>, Error> {
+    if source == "-" {
+        return read_stdin();
+    }
+    std::fs::read(source).map_err(|error| Error::io(format!("cannot read {source:?}: {error}")))
+}
+
+fn read_stdin() -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .read_to_end(&mut bytes)
+        .map_err(|error| Error::io(format!("cannot read standard input: {error}")))?;
     Ok(bytes)
 }
 

@@ -40,6 +40,11 @@ impl Error {
         }
     }
 
+    pub fn context(mut self, context: impl std::fmt::Display) -> Self {
+        self.message = format!("{context}: {}", self.message);
+        self
+    }
+
     pub fn code(&self) -> i32 {
         self.code
     }

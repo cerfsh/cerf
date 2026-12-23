@@ -20,6 +20,7 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::data::json::COMMAND_INFO_FMT,
     builtins::data::json::COMMAND_INFO_GET,
     builtins::data::json::COMMAND_INFO_HAS,
+    builtins::data::json::COMMAND_INFO_MERGE,
     builtins::data::json::COMMAND_INFO_SET,
     builtins::data::json::COMMAND_INFO_VALIDATE,
     builtins::cd::COMMAND_INFO_PWD,
@@ -128,6 +129,7 @@ pub fn is_process_isolated(name: &str) -> bool {
             | "data.json.fmt"
             | "data.json.get"
             | "data.json.has"
+            | "data.json.merge"
             | "data.json.set"
             | "data.json.validate"
             | "net.fetch"

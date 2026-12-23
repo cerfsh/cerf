@@ -1,4 +1,4 @@
-use super::model::JsonValue;
+use super::model::{JsonValue, nesting_depth};
 use super::parse::{MAX_DEPTH, scan_string};
 use indexmap::IndexMap;
 
@@ -339,14 +339,6 @@ fn empty_container(next: Option<&Segment>) -> JsonValue {
     match next {
         Some(Segment::Key(_)) => JsonValue::Object(IndexMap::new()),
         Some(Segment::Index(_)) | None => JsonValue::Array(Vec::new()),
-    }
-}
-
-fn nesting_depth(value: &JsonValue) -> usize {
-    match value {
-        JsonValue::Array(values) => 1 + values.iter().map(nesting_depth).max().unwrap_or(0),
-        JsonValue::Object(members) => 1 + members.values().map(nesting_depth).max().unwrap_or(0),
-        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) => 0,
     }
 }
 

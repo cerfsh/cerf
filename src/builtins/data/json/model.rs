@@ -26,3 +26,11 @@ impl JsonValue {
         }
     }
 }
+
+pub fn nesting_depth(value: &JsonValue) -> usize {
+    match value {
+        JsonValue::Array(values) => 1 + values.iter().map(nesting_depth).max().unwrap_or(0),
+        JsonValue::Object(members) => 1 + members.values().map(nesting_depth).max().unwrap_or(0),
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) => 0,
+    }
+}

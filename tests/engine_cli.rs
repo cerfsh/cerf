@@ -3715,6 +3715,66 @@ fn data_json_has_quiet_uses_exit_status_without_output() {
 }
 
 #[test]
+fn data_json_merge_layers_files_and_stdin_with_merge_patch_semantics() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let defaults = directory.path().join("default.json");
+    let local = directory.path().join("local.json");
+    std::fs::write(
+        &defaults,
+        br#"{"host":"localhost","port":80,"limits":{"min":1}}"#,
+    )
+    .expect("write defaults");
+    std::fs::write(&local, br#"{"port":8080,"limits":{"max":5}}"#).expect("write local");
+
+    let command = format!(
+        "data.json.merge '{}' '{}' -",
+        defaults.display(),
+        local.display()
+    );
+    let output = run_cerf_with_stdin(
+        &command,
+        br#"{"port":null,"limits":{"min":null},"name":"env"}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        output.stdout,
+        b"{\"host\":\"localhost\",\"limits\":{\"max\":5},\"name\":\"env\"}\n"
+    );
+}
+
+#[test]
+fn data_json_merge_replaces_non_objects_and_reports_bad_layers() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let base = directory.path().join("base.json");
+    let array = directory.path().join("array.json");
+    let invalid = directory.path().join("invalid.json");
+    std::fs::write(&base, br#"{"items":[1,2]}"#).expect("write base");
+    std::fs::write(&array, br#"{"items":[3]}"#).expect("write array");
+    std::fs::write(&invalid, b"{]").expect("write invalid");
+
+    let command = format!("data.json.merge '{}' '{}'", base.display(), array.display());
+    let output = run_cerf_with_stdin(&command, b"");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"items\":[3]}\n");
+
+    let command = format!(
+        "data.json.merge '{}' '{}'",
+        base.display(),
+        invalid.display()
+    );
+    let output = run_cerf_with_stdin(&command, b"");
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid.json"));
+
+    let duplicate_stdin = run_cerf_with_stdin("data.json.merge - -", b"{}");
+    assert_eq!(duplicate_stdin.status.code(), Some(2));
+
+    let missing_layer = run_cerf_with_stdin("data.json.merge '{}'", b"");
+    assert_eq!(missing_layer.status.code(), Some(2));
+}
+
+#[test]
 fn data_json_set_inserts_strings_unless_json_is_requested() {
     let output = run_cerf_with_stdin("data.json.set flag true", b"{}");
     assert_eq!(output.status.code(), Some(0));
