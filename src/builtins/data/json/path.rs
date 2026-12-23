@@ -187,7 +187,6 @@ pub fn lookup<'a>(root: &'a JsonValue, path: &[Segment]) -> Result<&'a JsonValue
     Ok(current)
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MutationError {
     WrongType {
@@ -201,7 +200,6 @@ pub enum MutationError {
     },
 }
 
-#[allow(dead_code)]
 impl MutationError {
     pub fn message(&self) -> String {
         match self {
@@ -219,7 +217,6 @@ impl MutationError {
     }
 }
 
-#[allow(dead_code)]
 fn empty_container(next: Option<&Segment>) -> JsonValue {
     match next {
         Some(Segment::Key(_)) => JsonValue::Object(IndexMap::new()),
@@ -227,7 +224,6 @@ fn empty_container(next: Option<&Segment>) -> JsonValue {
     }
 }
 
-#[allow(dead_code)]
 pub fn set(root: &mut JsonValue, path: &[Segment], value: JsonValue) -> Result<(), MutationError> {
     let Some((last, parents)) = path.split_last() else {
         *root = value;

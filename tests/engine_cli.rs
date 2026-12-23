@@ -3643,3 +3643,49 @@ fn data_json_get_keeps_usage_invalid_and_missing_failures_distinct() {
     let usage = run_cerf_with_stdin("data.json.get", b"{}");
     assert_eq!(usage.status.code(), Some(2));
 }
+
+#[test]
+fn data_json_set_inserts_strings_unless_json_is_requested() {
+    let output = run_cerf_with_stdin("data.json.set flag true", b"{}");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"flag\":\"true\"}\n");
+
+    let output = run_cerf_with_stdin("data.json.set --json n -1", br#"{"n":0}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"n\":-1}\n");
+
+    let output = run_cerf_with_stdin("data.json.set --json a[1] '{\"x\":true}'", br#"{"a":[0]}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"a\":[0,{\"x\":true}]}\n");
+}
+
+#[test]
+fn data_json_set_replaces_the_root_and_preserves_order() {
+    let output = run_cerf_with_stdin(
+        r#"data.json.set --json '$' '{"new":1}'"#,
+        br#"{"old":[1,2]}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"new\":1}\n");
+
+    let output = run_cerf_with_stdin("data.json.set b changed", br#"{"a":1,"b":"old","c":3}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"a\":1,\"b\":\"changed\",\"c\":3}\n");
+}
+
+#[test]
+fn data_json_set_refuses_implicit_scalar_replacement_and_array_gaps() {
+    let scalar = run_cerf_with_stdin("data.json.set a.b x", br#"{"a":1}"#);
+    assert_eq!(scalar.status.code(), Some(4));
+    assert!(scalar.stdout.is_empty());
+
+    let gap = run_cerf_with_stdin("data.json.set a[1].x x", br#"{"a":[]}"#);
+    assert_eq!(gap.status.code(), Some(4));
+    assert!(gap.stdout.is_empty());
+
+    let invalid = run_cerf_with_stdin("data.json.set a x", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+
+    let bad_value = run_cerf_with_stdin("data.json.set --json a '{]'", b"{]");
+    assert_eq!(bad_value.status.code(), Some(2));
+}

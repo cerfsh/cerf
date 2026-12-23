@@ -17,6 +17,7 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::boolean::COMMAND_INFO_TRUE,
     builtins::cd::COMMAND_INFO_CD,
     builtins::data::json::COMMAND_INFO_GET,
+    builtins::data::json::COMMAND_INFO_SET,
     builtins::data::json::COMMAND_INFO_VALIDATE,
     builtins::cd::COMMAND_INFO_PWD,
     builtins::dirs::COMMAND_INFO_DIRS,
@@ -121,6 +122,7 @@ pub fn is_process_isolated(name: &str) -> bool {
     matches!(
         name,
         "data.json.get"
+            | "data.json.set"
             | "data.json.validate"
             | "net.fetch"
             | "net.req"
