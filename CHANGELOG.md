@@ -19,6 +19,21 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `sys.info` prints kernel and platform information using `uname`-compatible
   fields and flags (`-a`, `-s`, `-n`, `-r`, `-v`, `-m`, `-p`, `-i`, `-o`, and
   their long forms), with `uname` as a default alias.
+- `data.json.*` builtins for working with JSON documents: `data.json.validate`
+  checks a document from a file or stdin; `data.json.get` extracts a value at a
+  dot/bracket path (`a.b[0].c`, `["key.with.dots"]`) with `--raw` and
+  `--default`; `data.json.set` updates a path with a string or a `--json` value,
+  creating missing objects and appending array elements; `data.json.del` removes
+  a member or element with `--ignore-missing`; `data.json.has` tests path
+  presence with `--quiet`; `data.json.merge` applies left-to-right RFC 7396
+  merge patches over multiple layers read from files or stdin; and
+  `data.json.fmt` pretty-prints with `--minify` and `--sort-keys`. The parser is strict (rejecting duplicate
+  members, comments, trailing commas, `NaN`, trailing content, and invalid
+  UTF-8), preserves member order and numeric spelling, accepts an optional UTF-8
+  BOM, and bounds nesting, path, and formatting depth. Commands are
+  process-isolated, never modify input files in place, and use distinct exit
+  codes for success (`0`), I/O failure (`1`), usage error (`2`), invalid JSON
+  (`3`), and an absent or unmodifiable path (`4`).
 
 ## [0.6.0] - 2026-12-19
 
