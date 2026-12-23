@@ -7,14 +7,12 @@ pub fn compact(value: &JsonValue) -> String {
     output
 }
 
-#[allow(dead_code)]
 pub fn pretty(value: &JsonValue) -> String {
     let mut output = String::new();
     write_pretty(value, &mut output, 0);
     output
 }
 
-#[allow(dead_code)]
 pub fn sort_keys(value: &mut JsonValue) {
     match value {
         JsonValue::Array(values) => {
@@ -32,7 +30,6 @@ pub fn sort_keys(value: &mut JsonValue) {
     }
 }
 
-#[allow(dead_code)]
 fn write_pretty(value: &JsonValue, output: &mut String, depth: usize) {
     match value {
         JsonValue::Array(values) if !values.is_empty() => {
@@ -67,7 +64,6 @@ fn write_pretty(value: &JsonValue, output: &mut String, depth: usize) {
     }
 }
 
-#[allow(dead_code)]
 fn write_indent(output: &mut String, depth: usize) {
     for _ in 0..depth {
         output.push_str("  ");

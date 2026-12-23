@@ -3689,3 +3689,69 @@ fn data_json_set_refuses_implicit_scalar_replacement_and_array_gaps() {
     let bad_value = run_cerf_with_stdin("data.json.set --json a '{]'", b"{]");
     assert_eq!(bad_value.status.code(), Some(2));
 }
+
+#[test]
+fn data_json_fmt_pretty_prints_minifies_and_sorts() {
+    let document = br#"{"z":{"b":1,"a":[true,false]},"a":3}"#;
+    let pretty = run_cerf_with_stdin("data.json.fmt", document);
+    assert_eq!(pretty.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(pretty.stdout).expect("UTF-8"),
+        "{\n  \"z\": {\n    \"b\": 1,\n    \"a\": [\n      true,\n      false\n    ]\n  },\n  \"a\": 3\n}\n"
+    );
+
+    let minified = run_cerf_with_stdin("data.json.fmt --minify --sort-keys", document);
+    assert_eq!(minified.status.code(), Some(0));
+    assert_eq!(
+        minified.stdout,
+        b"{\"a\":3,\"z\":{\"a\":[true,false],\"b\":1}}\n"
+    );
+
+    let invalid = run_cerf_with_stdin("data.json.fmt", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+    assert!(invalid.stdout.is_empty());
+}
+
+#[test]
+fn data_json_fmt_reads_a_file_and_honors_redirects() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("input.json");
+    let output = directory.path().join("output.json");
+    std::fs::write(&input, "{\n  \"b\": 2, \"a\": 1\n}\n").expect("write input");
+    let script = format!(
+        "data.json.fmt --sort-keys '{}' > '{}'",
+        input.display(),
+        output.display()
+    );
+    let result = cerf().args(["-c", &script]).output().expect("run cerf");
+    assert_eq!(result.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(output).expect("formatted output"),
+        "{\n  \"a\": 1,\n  \"b\": 2\n}\n"
+    );
+}
+
+#[test]
+fn data_json_commands_compose_through_pipes() {
+    let output = run_cerf_with_stdin(
+        "data.json.set --json 'a[1]' '{\"name\":\"new\"}' | data.json.fmt --minify --sort-keys | data.json.get --raw 'a[1].name'",
+        br#"{"a":[{"name":"old"}]}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"new\n");
+}
+
+#[test]
+fn data_json_resource_limit_is_distinct_from_invalid_json() {
+    let allowed = format!("{}0{}", "[".repeat(256), "]".repeat(256));
+    let valid = run_cerf_with_stdin("data.json.validate", allowed.as_bytes());
+    assert_eq!(valid.status.code(), Some(0));
+
+    let too_deep = format!("{}0{}", "[".repeat(257), "]".repeat(257));
+    let resource = run_cerf_with_stdin("data.json.validate", too_deep.as_bytes());
+    assert_eq!(resource.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&resource.stderr).contains("nesting exceeds 256"));
+
+    let encoding = run_cerf_with_stdin("data.json.validate", b"\"\xff\"");
+    assert_eq!(encoding.status.code(), Some(3));
+}
