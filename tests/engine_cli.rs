@@ -245,6 +245,9 @@ fn system_info_reports_fields_and_rejects_bad_arguments() {
 #[cfg(target_os = "linux")]
 #[test]
 fn system_info_matches_gnu_uname_output_on_linux() {
+    // GNU uname may report "unknown" for -p and -i even though cerf derives
+    // those fields from the machine name, so compare only the portable fields
+    // here. The derived fields get their own assertions below.
     let selections = [
         vec![],
         vec!["-s"],
@@ -252,12 +255,9 @@ fn system_info_matches_gnu_uname_output_on_linux() {
         vec!["-r"],
         vec!["-v"],
         vec!["-m"],
-        vec!["-p"],
-        vec!["-i"],
         vec!["-o"],
         vec!["-r", "-s"],
-        vec!["-snrvmpio"],
-        vec!["-a"],
+        vec!["-snrvmo"],
     ];
 
     for flags in selections {
@@ -279,6 +279,35 @@ fn system_info_matches_gnu_uname_output_on_linux() {
         );
         assert_eq!(output.status.code(), Some(0), "{script}");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn system_info_derives_processor_and_platform_from_machine() {
+    let run = |script: &str| cerf().args(["-c", script]).output().expect("run cerf");
+    let machine = run("sys.info -m");
+    assert_eq!(machine.status.code(), Some(0));
+    for flag in ["-p", "-i"] {
+        let field = run(&format!("sys.info {flag}"));
+        assert_eq!(field.status.code(), Some(0), "{flag}");
+        assert_eq!(field.stdout, machine.stdout, "{flag}");
+    }
+
+    let all = run("sys.info -a");
+    assert_eq!(all.status.code(), Some(0));
+    let mut machine = machine.stdout;
+    assert_eq!(machine.pop(), Some(b'\n'));
+    let machine = String::from_utf8(machine).expect("UTF-8 machine name");
+    // Build the expected line from the portable fields instead of assuming
+    // that GNU uname also derives -p and -i from the machine name.
+    let portable = run("sys.info -snrvm");
+    assert_eq!(portable.status.code(), Some(0));
+    let mut line = String::from_utf8(portable.stdout).expect("UTF-8 system fields");
+    assert_eq!(line.pop(), Some('\n'));
+    assert_eq!(
+        String::from_utf8(all.stdout).expect("UTF-8 all fields"),
+        format!("{line} {machine} {machine} GNU/Linux\n")
+    );
 }
 
 #[test]
