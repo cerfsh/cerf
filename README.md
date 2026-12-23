@@ -267,7 +267,7 @@ fmt.duration --clock 3725            # 01:02:05
 
 ## Data Commands
 
-The `data.json.*` builtins read one JSON document from a file (or stdin when the file is omitted or `-`) and write the result to stdout. They never modify the input file, so use a temporary file when saving a transformation back to disk:
+The `data.json.*` builtins read JSON from files (or stdin when the file is omitted or `-`) and write the result to stdout. They never modify the input files, so use a temporary file when saving a transformation back to disk. `data.json.merge` reads two or more layers; the other commands read one document:
 
 ```cerf
 data.json.validate config.json
@@ -281,6 +281,14 @@ data.json.set enabled true config.json     # inserts the string "true"
 data.json.set --json enabled true config.json
 data.json.set --json 'limits.max' 10 config.json | data.json.fmt
 
+data.json.del obsolete.key config.json
+cat config.json | data.json.del --ignore-missing optional.key
+data.json.has database.host config.json   # prints true or false
+data.json.has --quiet database.host config.json  # status 0 if present, 4 if absent
+
+cat env.json | data.json.merge defaults.json local.json -
+data.json.merge defaults.json local.json env.json | data.json.fmt --sort-keys
+
 data.json.fmt config.json                  # two-space pretty printing
 data.json.fmt --minify config.json
 data.json.fmt --sort-keys config.json
@@ -292,6 +300,12 @@ Options come before operands, and `--` ends option parsing. A path has dot-separ
 `data.json.get` prints compact JSON by default. `--raw` prints string values as unquoted text while leaving other values as JSON. `--default VALUE` prints literal fallback text only when a member or element is absent; traversing through a scalar is an error and does not use the default.
 
 `data.json.set` inserts `VALUE` as a JSON string unless `--json` is given, in which case it must be exactly one JSON value. Missing intermediate objects are created, array elements can only be appended at the current end, and existing scalars are never replaced implicitly. Replacing an existing member keeps its position.
+
+`data.json.del` removes an object member or array element. Deleting an array element shifts later elements down. Missing values, wrong container types, and attempts to delete the document root are errors unless `--ignore-missing` covers an absent final value.
+
+`data.json.has` prints `true` or `false` for a valid query and exits 0 either way. Missing values and traversal through the wrong container type both count as absent. With `--quiet` it prints nothing and exits 0 when present or 4 when absent.
+
+`data.json.merge BASE OVERLAY [OVERLAY...]` merges files from left to right using RFC 7396 JSON Merge Patch semantics. Objects merge recursively, a `null` member in an overlay removes that member, and arrays and non-object values replace the previous value. At the root, a non-object overlay replaces the document. A member that is absent is a no-op when removed. `-` may appear once to read that layer from stdin. Existing member positions are kept, new members are appended, and numeric spelling is preserved. Use `data.json.set --json` after merging if a configuration needs an explicit `null` value.
 
 `data.json.fmt` pretty-prints with two spaces by default, removes insignificant whitespace with `--minify`, and recursively sorts object members by Unicode code point with `--sort-keys`. It preserves member order unless sorting is requested, and preserves numeric spelling such as `1.0`, `1e+02`, and `-0`.
 
@@ -305,7 +319,7 @@ The data commands use these exit codes:
 | `1` | I/O or resource failure, including a document deeper than 256 levels |
 | `2` | Usage error: bad option, missing operand, malformed path, or invalid `--json` value |
 | `3` | Input is not an acceptable JSON document, including invalid encoding or duplicate members |
-| `4` | The path is absent or cannot be updated in this document |
+| `4` | The path is absent, cannot be updated or deleted, is absent for `data.json.has --quiet`, or the document root is deleted |
 
 ## Time Commands
 
