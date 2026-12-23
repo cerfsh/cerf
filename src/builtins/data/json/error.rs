@@ -33,6 +33,13 @@ impl Error {
         }
     }
 
+    pub fn path(message: impl Into<String>) -> Self {
+        Self {
+            code: 4,
+            message: message.into(),
+        }
+    }
+
     pub fn code(&self) -> i32 {
         self.code
     }

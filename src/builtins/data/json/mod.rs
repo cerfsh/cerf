@@ -1,7 +1,10 @@
 mod error;
+mod format;
+mod get;
 mod io;
 mod model;
 mod parse;
+mod path;
 mod validate;
 
 use crate::engine::state::ExecutionResult;
@@ -31,4 +34,5 @@ pub(crate) fn decode_document(input: &[u8]) -> Result<JsonValue, Error> {
     })
 }
 
+pub use get::COMMAND_INFO as COMMAND_INFO_GET;
 pub use validate::COMMAND_INFO as COMMAND_INFO_VALIDATE;

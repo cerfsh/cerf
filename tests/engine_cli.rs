@@ -3568,3 +3568,78 @@ fn data_json_validate_reads_files_and_keeps_io_errors_separate() {
     let usage = run_cerf_with_stdin("data.json.validate --unknown", b"{}");
     assert_eq!(usage.status.code(), Some(2));
 }
+
+#[test]
+fn data_json_get_reads_nested_values_and_quotes_keys() {
+    let output = run_cerf_with_stdin("data.json.get 'a[0].b'", br#"{"a":[{"b":"x"}],"empty":""}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"\"x\"\n");
+
+    let output = run_cerf_with_stdin(
+        r#"data.json.get '["key.with.dots"]'"#,
+        br#"{"key.with.dots":true}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"true\n");
+
+    let output = run_cerf_with_stdin("data.json.get '$'", b"[1,2]");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"[1,2]\n");
+}
+
+#[test]
+fn data_json_get_raw_decodes_strings_and_leaves_other_types_as_json() {
+    let output = run_cerf_with_stdin(
+        "data.json.get --raw message",
+        br#"{"message":"line one\nline two"}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"line one\nline two\n");
+
+    let output = run_cerf_with_stdin("data.json.get --raw n", br#"{"n":1.0}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"1.0\n");
+}
+
+#[test]
+fn data_json_get_defaults_only_cover_absent_paths() {
+    let output = run_cerf_with_stdin(
+        "data.json.get --default fallback missing",
+        br#"{"present":1}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"fallback\n");
+
+    let output = run_cerf_with_stdin(
+        "data.json.get --raw --default '' missing",
+        br#"{"present":1}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"\n");
+
+    let output = run_cerf_with_stdin(
+        "data.json.get --default fallback scalar.child",
+        br#"{"scalar":1}"#,
+    );
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("expected object"));
+}
+
+#[test]
+fn data_json_get_keeps_usage_invalid_and_missing_failures_distinct() {
+    let missing = run_cerf_with_stdin("data.json.get a.b", b"{}");
+    assert_eq!(missing.status.code(), Some(4));
+    assert!(missing.stdout.is_empty());
+
+    let invalid = run_cerf_with_stdin("data.json.get a", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+    assert!(invalid.stdout.is_empty());
+
+    let bad_path = run_cerf_with_stdin("data.json.get 'a['", b"{}");
+    assert_eq!(bad_path.status.code(), Some(2));
+    assert!(bad_path.stdout.is_empty());
+
+    let usage = run_cerf_with_stdin("data.json.get", b"{}");
+    assert_eq!(usage.status.code(), Some(2));
+}

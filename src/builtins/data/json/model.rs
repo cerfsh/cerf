@@ -13,3 +13,16 @@ pub enum JsonValue {
     Array(Vec<JsonValue>),
     Object(IndexMap<String, JsonValue>),
 }
+
+impl JsonValue {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::Bool(_) => "boolean",
+            Self::Number(_) => "number",
+            Self::String(_) => "string",
+            Self::Array(_) => "array",
+            Self::Object(_) => "object",
+        }
+    }
+}
