@@ -3,6 +3,7 @@ mod error;
 mod fmt;
 mod format;
 mod get;
+mod has;
 mod io;
 mod model;
 mod parse;
@@ -40,5 +41,6 @@ pub(crate) fn decode_document(input: &[u8]) -> Result<JsonValue, Error> {
 pub use del::COMMAND_INFO as COMMAND_INFO_DEL;
 pub use fmt::COMMAND_INFO as COMMAND_INFO_FMT;
 pub use get::COMMAND_INFO as COMMAND_INFO_GET;
+pub use has::COMMAND_INFO as COMMAND_INFO_HAS;
 pub use set::COMMAND_INFO as COMMAND_INFO_SET;
 pub use validate::COMMAND_INFO as COMMAND_INFO_VALIDATE;

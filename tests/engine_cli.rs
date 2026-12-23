@@ -3677,6 +3677,44 @@ fn data_json_get_keeps_usage_invalid_and_missing_failures_distinct() {
 }
 
 #[test]
+fn data_json_has_prints_booleans_for_existing_missing_and_wrong_type_paths() {
+    let present = run_cerf_with_stdin("data.json.has 'a[0].b'", br#"{"a":[{"b":null}]}"#);
+    assert_eq!(present.status.code(), Some(0));
+    assert_eq!(present.stdout, b"true\n");
+
+    let missing = run_cerf_with_stdin("data.json.has a.b", br#"{"a":{}}"#);
+    assert_eq!(missing.status.code(), Some(0));
+    assert_eq!(missing.stdout, b"false\n");
+
+    let wrong_type = run_cerf_with_stdin("data.json.has a.b", br#"{"a":1}"#);
+    assert_eq!(wrong_type.status.code(), Some(0));
+    assert_eq!(wrong_type.stdout, b"false\n");
+
+    let root = run_cerf_with_stdin("data.json.has '$'", b"null");
+    assert_eq!(root.status.code(), Some(0));
+    assert_eq!(root.stdout, b"true\n");
+}
+
+#[test]
+fn data_json_has_quiet_uses_exit_status_without_output() {
+    let present = run_cerf_with_stdin("data.json.has --quiet a", br#"{"a":false}"#);
+    assert_eq!(present.status.code(), Some(0));
+    assert!(present.stdout.is_empty());
+
+    let absent = run_cerf_with_stdin("data.json.has --quiet missing", b"{}");
+    assert_eq!(absent.status.code(), Some(4));
+    assert!(absent.stdout.is_empty());
+    assert!(absent.stderr.is_empty());
+
+    let invalid = run_cerf_with_stdin("data.json.has --quiet a", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+    assert!(!invalid.stderr.is_empty());
+
+    let bad_path = run_cerf_with_stdin("data.json.has 'a['", b"{}");
+    assert_eq!(bad_path.status.code(), Some(2));
+}
+
+#[test]
 fn data_json_set_inserts_strings_unless_json_is_requested() {
     let output = run_cerf_with_stdin("data.json.set flag true", b"{}");
     assert_eq!(output.status.code(), Some(0));
