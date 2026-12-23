@@ -9,11 +9,11 @@ pub struct TooDeep {
 
 /// Apply an RFC 7396 JSON Merge Patch to `target`.
 pub fn merge(target: &mut JsonValue, patch: JsonValue) -> Result<(), TooDeep> {
-    merge_value(target, patch);
-    let depth = nesting_depth(target);
+    let depth = nesting_depth(&patch);
     if depth > MAX_DEPTH {
         return Err(TooDeep { depth });
     }
+    merge_value(target, patch);
     Ok(())
 }
 
