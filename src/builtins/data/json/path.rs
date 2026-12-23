@@ -1,5 +1,5 @@
 use super::model::JsonValue;
-use super::parse::scan_string;
+use super::parse::{MAX_DEPTH, scan_string};
 use indexmap::IndexMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,8 +40,9 @@ pub fn parse_path(input: &str) -> Result<Vec<Segment>, PathError> {
         match bytes[position] {
             b'.' => {
                 position += 1;
+                let segment_start = position;
                 let (key, end) = parse_bare_key(input, position)?;
-                segments.push(Segment::Key(key));
+                push_segment(&mut segments, Segment::Key(key), segment_start)?;
                 position = end;
             }
             b'[' => {}
@@ -51,7 +52,7 @@ pub fn parse_path(input: &str) -> Result<Vec<Segment>, PathError> {
         }
     } else if bytes[0] != b'[' {
         let (key, end) = parse_bare_key(input, position)?;
-        segments.push(Segment::Key(key));
+        push_segment(&mut segments, Segment::Key(key), position)?;
         position = end;
     }
 
@@ -59,13 +60,15 @@ pub fn parse_path(input: &str) -> Result<Vec<Segment>, PathError> {
         match bytes[position] {
             b'.' => {
                 position += 1;
+                let segment_start = position;
                 let (key, end) = parse_bare_key(input, position)?;
-                segments.push(Segment::Key(key));
+                push_segment(&mut segments, Segment::Key(key), segment_start)?;
                 position = end;
             }
             b'[' => {
+                let segment_start = position;
                 let (segment, end) = parse_bracket(input, position)?;
-                segments.push(segment);
+                push_segment(&mut segments, segment, segment_start)?;
                 position = end;
             }
             _ => {
@@ -78,6 +81,21 @@ pub fn parse_path(input: &str) -> Result<Vec<Segment>, PathError> {
     }
 
     Ok(segments)
+}
+
+fn push_segment(
+    segments: &mut Vec<Segment>,
+    segment: Segment,
+    offset: usize,
+) -> Result<(), PathError> {
+    if segments.len() >= MAX_DEPTH {
+        return Err(PathError::new(
+            offset,
+            format!("path nesting exceeds {MAX_DEPTH} levels"),
+        ));
+    }
+    segments.push(segment);
+    Ok(())
 }
 
 fn parse_bare_key(input: &str, start: usize) -> Result<(String, usize), PathError> {
@@ -198,6 +216,9 @@ pub enum MutationError {
         segment: usize,
         index: u64,
     },
+    TooDeep {
+        depth: usize,
+    },
 }
 
 impl MutationError {
@@ -213,6 +234,9 @@ impl MutationError {
             Self::Gap { segment, index } => format!(
                 "cannot set array index {index} at segment {segment}: it is beyond the end of the array"
             ),
+            Self::TooDeep { depth } => format!(
+                "updating path would create nesting depth {depth}, exceeding the limit of {MAX_DEPTH} levels"
+            ),
         }
     }
 }
@@ -224,7 +248,27 @@ fn empty_container(next: Option<&Segment>) -> JsonValue {
     }
 }
 
+fn nesting_depth(value: &JsonValue) -> usize {
+    match value {
+        JsonValue::Array(values) => 1 + values.iter().map(nesting_depth).max().unwrap_or(0),
+        JsonValue::Object(members) => 1 + members.values().map(nesting_depth).max().unwrap_or(0),
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) => 0,
+    }
+}
+
 pub fn set(root: &mut JsonValue, path: &[Segment], value: JsonValue) -> Result<(), MutationError> {
+    let value_depth = nesting_depth(&value);
+    let resulting_depth = if path.is_empty() {
+        value_depth
+    } else {
+        path.len() + value_depth
+    };
+    if resulting_depth > MAX_DEPTH {
+        return Err(MutationError::TooDeep {
+            depth: resulting_depth,
+        });
+    }
+
     let Some((last, parents)) = path.split_last() else {
         *root = value;
         return Ok(());
@@ -380,6 +424,39 @@ mod tests {
             let error = path(text).expect_err("invalid path");
             assert_eq!(error.offset, offset, "path was {text:?}");
         }
+    }
+
+    #[test]
+    fn rejects_paths_deeper_than_the_json_nesting_limit() {
+        let allowed = vec!["a"; MAX_DEPTH].join(".");
+        assert_eq!(keys(&allowed).len(), MAX_DEPTH);
+
+        let too_deep = vec!["a"; MAX_DEPTH + 1].join(".");
+        let error = path(&too_deep).expect_err("too deep");
+        assert!(error.message.contains("nesting exceeds 256"));
+
+        let too_deep_brackets = "[0]".repeat(MAX_DEPTH + 1);
+        let error = path(&too_deep_brackets).expect_err("too deep");
+        assert!(error.message.contains("nesting exceeds 256"));
+    }
+
+    #[test]
+    fn set_keeps_the_result_within_the_json_nesting_limit() {
+        let mut document = object(&[]);
+        let deepest = vec!["a"; MAX_DEPTH].join(".");
+        set(&mut document, &keys(&deepest), JsonValue::Bool(true)).expect("set at limit");
+
+        let mut nested = JsonValue::Null;
+        for _ in 0..MAX_DEPTH {
+            nested = JsonValue::Array(vec![nested]);
+        }
+        let mut document = object(&[]);
+        assert_eq!(
+            set(&mut document, &keys("a"), nested),
+            Err(MutationError::TooDeep {
+                depth: MAX_DEPTH + 1,
+            })
+        );
     }
 
     #[test]
