@@ -1,6 +1,7 @@
 use super::model::{JsonValue, nesting_depth};
 use super::parse::MAX_DEPTH;
 use indexmap::IndexMap;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TooDeep {
@@ -30,9 +31,10 @@ fn merge_value(target: &mut JsonValue, patch: JsonValue) {
         unreachable!("target was just made an object");
     };
 
+    let mut removed = HashSet::new();
     for (key, value) in members {
         if matches!(value, JsonValue::Null) {
-            target_members.shift_remove(&key);
+            removed.insert(key);
         } else if let Some(existing) = target_members.get_mut(&key) {
             merge_value(existing, value);
         } else {
@@ -40,6 +42,9 @@ fn merge_value(target: &mut JsonValue, patch: JsonValue) {
             merge_value(&mut inserted, value);
             target_members.insert(key, inserted);
         }
+    }
+    if !removed.is_empty() {
+        target_members.retain(|key, _| !removed.contains(key));
     }
 }
 
