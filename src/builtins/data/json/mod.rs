@@ -1,3 +1,4 @@
+mod del;
 mod error;
 mod fmt;
 mod format;
@@ -36,6 +37,7 @@ pub(crate) fn decode_document(input: &[u8]) -> Result<JsonValue, Error> {
     })
 }
 
+pub use del::COMMAND_INFO as COMMAND_INFO_DEL;
 pub use fmt::COMMAND_INFO as COMMAND_INFO_FMT;
 pub use get::COMMAND_INFO as COMMAND_INFO_GET;
 pub use set::COMMAND_INFO as COMMAND_INFO_SET;

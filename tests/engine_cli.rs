@@ -3723,6 +3723,40 @@ fn data_json_set_refuses_implicit_scalar_replacement_and_array_gaps() {
 }
 
 #[test]
+fn data_json_del_removes_members_and_compacts_arrays() {
+    let output = run_cerf_with_stdin("data.json.del b", br#"{"a":1,"b":"old","c":3}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"a\":1,\"c\":3}\n");
+
+    let output = run_cerf_with_stdin("data.json.del 'a[1]'", br#"{"a":[0,1,2]}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"a\":[0,2]}\n");
+}
+
+#[test]
+fn data_json_del_reports_missing_and_wrong_types_but_can_ignore_a_missing_leaf() {
+    let missing = run_cerf_with_stdin("data.json.del a.b", br#"{"a":{}}"#);
+    assert_eq!(missing.status.code(), Some(4));
+    assert!(missing.stdout.is_empty());
+
+    let ignored = run_cerf_with_stdin(
+        "data.json.del --ignore-missing a.b",
+        br#"{"a":{"keep":true}}"#,
+    );
+    assert_eq!(ignored.status.code(), Some(0));
+    assert_eq!(ignored.stdout, b"{\"a\":{\"keep\":true}}\n");
+
+    let parent = run_cerf_with_stdin("data.json.del --ignore-missing a.b", br#"{"a":1}"#);
+    assert_eq!(parent.status.code(), Some(4));
+
+    let root = run_cerf_with_stdin("data.json.del '$'", br#"{"a":1}"#);
+    assert_eq!(root.status.code(), Some(4));
+
+    let invalid = run_cerf_with_stdin("data.json.del a", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+}
+
+#[test]
 fn data_json_fmt_pretty_prints_minifies_and_sorts() {
     let document = br#"{"z":{"b":1,"a":[true,false]},"a":3}"#;
     let pretty = run_cerf_with_stdin("data.json.fmt", document);

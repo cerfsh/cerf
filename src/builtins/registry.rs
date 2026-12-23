@@ -16,6 +16,7 @@ pub const BUILTINS: &[CommandInfo] = &[
     builtins::boolean::COMMAND_INFO_FALSE,
     builtins::boolean::COMMAND_INFO_TRUE,
     builtins::cd::COMMAND_INFO_CD,
+    builtins::data::json::COMMAND_INFO_DEL,
     builtins::data::json::COMMAND_INFO_FMT,
     builtins::data::json::COMMAND_INFO_GET,
     builtins::data::json::COMMAND_INFO_SET,
@@ -122,7 +123,8 @@ pub fn find_command(name: &str) -> Option<&'static CommandInfo> {
 pub fn is_process_isolated(name: &str) -> bool {
     matches!(
         name,
-        "data.json.fmt"
+        "data.json.del"
+            | "data.json.fmt"
             | "data.json.get"
             | "data.json.set"
             | "data.json.validate"

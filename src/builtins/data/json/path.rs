@@ -241,6 +241,100 @@ impl MutationError {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteError {
+    Root,
+    Missing {
+        segment: usize,
+    },
+    WrongType {
+        segment: usize,
+        expected: &'static str,
+        actual: &'static str,
+    },
+}
+
+impl DeleteError {
+    pub fn message(&self) -> String {
+        match self {
+            Self::Root => "cannot delete the document root".to_string(),
+            Self::Missing { segment } => format!("path does not exist (segment {segment})"),
+            Self::WrongType {
+                segment,
+                expected,
+                actual,
+            } => format!(
+                "cannot delete path at segment {segment}: expected {expected}, found {actual}"
+            ),
+        }
+    }
+}
+
+pub fn delete(root: &mut JsonValue, path: &[Segment]) -> Result<(), DeleteError> {
+    let Some((last, parents)) = path.split_last() else {
+        return Err(DeleteError::Root);
+    };
+
+    let mut current = root;
+    for (position, segment) in parents.iter().enumerate() {
+        current = match (segment, current) {
+            (Segment::Key(key), JsonValue::Object(members)) => members
+                .get_mut(key)
+                .ok_or(DeleteError::Missing { segment: position })?,
+            (Segment::Key(_), other) => {
+                return Err(DeleteError::WrongType {
+                    segment: position,
+                    expected: "object",
+                    actual: other.type_name(),
+                });
+            }
+            (Segment::Index(index), JsonValue::Array(values)) => usize::try_from(*index)
+                .ok()
+                .and_then(|index| values.get_mut(index))
+                .ok_or(DeleteError::Missing { segment: position })?,
+            (Segment::Index(_), other) => {
+                return Err(DeleteError::WrongType {
+                    segment: position,
+                    expected: "array",
+                    actual: other.type_name(),
+                });
+            }
+        };
+    }
+
+    let parent_position = path.len() - 1;
+    match (last, current) {
+        (Segment::Key(key), JsonValue::Object(members)) => {
+            members.shift_remove(key).ok_or(DeleteError::Missing {
+                segment: parent_position,
+            })?;
+            Ok(())
+        }
+        (Segment::Key(_), other) => Err(DeleteError::WrongType {
+            segment: parent_position,
+            expected: "object",
+            actual: other.type_name(),
+        }),
+        (Segment::Index(index), JsonValue::Array(values)) => {
+            let converted = usize::try_from(*index).map_err(|_| DeleteError::Missing {
+                segment: parent_position,
+            })?;
+            if converted >= values.len() {
+                return Err(DeleteError::Missing {
+                    segment: parent_position,
+                });
+            }
+            values.remove(converted);
+            Ok(())
+        }
+        (Segment::Index(_), other) => Err(DeleteError::WrongType {
+            segment: parent_position,
+            expected: "array",
+            actual: other.type_name(),
+        }),
+    }
+}
+
 fn empty_container(next: Option<&Segment>) -> JsonValue {
     match next {
         Some(Segment::Key(_)) => JsonValue::Object(IndexMap::new()),
@@ -554,5 +648,61 @@ mod tests {
         ));
         assert!(set(&mut document, &keys(""), JsonValue::Null).is_ok());
         assert_eq!(document, JsonValue::Null);
+    }
+
+    #[test]
+    fn delete_removes_members_in_place_and_compacts_arrays() {
+        let mut document = object(&[
+            (
+                "items",
+                JsonValue::Array(vec![
+                    JsonValue::Number("0".to_string()),
+                    JsonValue::Bool(true),
+                    JsonValue::Number("2".to_string()),
+                ]),
+            ),
+            ("first", JsonValue::Null),
+            ("last", JsonValue::Bool(false)),
+        ]);
+
+        delete(&mut document, &keys("first")).expect("remove member");
+        delete(&mut document, &keys("items[1]")).expect("remove element");
+        assert_eq!(
+            document,
+            object(&[
+                (
+                    "items",
+                    JsonValue::Array(vec![
+                        JsonValue::Number("0".to_string()),
+                        JsonValue::Number("2".to_string()),
+                    ]),
+                ),
+                ("last", JsonValue::Bool(false)),
+            ])
+        );
+    }
+
+    #[test]
+    fn delete_distinguishes_missing_segments_from_wrong_types() {
+        let mut document = object(&[("a", JsonValue::Bool(true))]);
+        assert_eq!(
+            delete(&mut document, &keys("a.b")),
+            Err(DeleteError::WrongType {
+                segment: 1,
+                expected: "object",
+                actual: "boolean",
+            })
+        );
+        assert_eq!(
+            delete(&mut document, &keys("missing.x")),
+            Err(DeleteError::Missing { segment: 0 })
+        );
+        assert_eq!(delete(&mut document, &keys("a")), Ok(()));
+        assert_eq!(
+            delete(&mut document, &keys("a")),
+            Err(DeleteError::Missing { segment: 0 })
+        );
+        assert_eq!(delete(&mut document, &keys("")), Err(DeleteError::Root));
+        assert_eq!(delete(&mut document, &keys("$")), Err(DeleteError::Root));
     }
 }
