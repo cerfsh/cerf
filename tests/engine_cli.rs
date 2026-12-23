@@ -3545,12 +3545,15 @@ fn run_cerf_with_stdin(script: &str, input: &[u8]) -> std::process::Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn cerf");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(input)
-        .expect("write stdin");
+    let mut stdin = child.stdin.take().expect("stdin");
+    if let Err(error) = stdin.write_all(input) {
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe,
+            "write stdin: {error}"
+        );
+    }
+    drop(stdin);
     child.wait_with_output().expect("wait for cerf")
 }
 
