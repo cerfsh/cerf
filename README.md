@@ -265,6 +265,62 @@ fmt.duration --clock 3725            # 01:02:05
 
 `fmt.wrap` uses `COLUMNS` when available and otherwise defaults to 80 columns. `fmt.num` groups thousands by default and accepts plain decimal input, not exponent notation; use `--no-group` for raw decimal output. `fmt.bytes` defaults to base 1024 with short suffixes and offers `--si` and `--iec` alternatives. `fmt.table` splits rows on a tab by default, or on `--sep`/`--ws`; separators decode `\t`, `\n`, `\r`, `\\`, and `\xNN`, so `--sep "\t"` works. It supports `--align l,r,c,auto`, `--trim`, `--gap`, `--header`, and optional Unicode or `--ascii` borders. `fmt.table` buffers its input to measure columns before writing. Formatting commands exit 0 on success and 2 for usage, parse, read, or write errors.
 
+## Data Commands
+
+The `data.json.*` builtins read JSON from files (or stdin when the file is omitted or `-`) and write the result to stdout. They never modify the input files, so use a temporary file when saving a transformation back to disk. `data.json.merge` reads two or more layers; the other commands read one document:
+
+```cerf
+data.json.validate config.json
+cat config.json | data.json.validate       # exits 3 when the input is not valid JSON
+
+data.json.get database.host config.json    # "db.example.com"
+data.json.get --raw database.host config.json
+data.json.get --raw --default localhost database.host config.json
+
+data.json.set enabled true config.json     # inserts the string "true"
+data.json.set --json enabled true config.json
+data.json.set --json 'limits.max' 10 config.json | data.json.fmt
+
+data.json.del obsolete.key config.json
+cat config.json | data.json.del --ignore-missing optional.key
+data.json.has database.host config.json   # prints true or false
+data.json.has --quiet database.host config.json  # status 0 if present, 4 if absent
+
+cat env.json | data.json.merge defaults.json local.json -
+data.json.merge defaults.json local.json env.json | data.json.fmt --sort-keys
+
+data.json.fmt config.json                  # two-space pretty printing
+data.json.fmt --minify config.json
+data.json.fmt --sort-keys config.json
+data.json.fmt --minify --sort-keys config.json > sorted.json
+```
+
+Options come before operands, and `--` ends option parsing. A path has dot-separated object keys and bracket array indices: `a.b[0].c`. A bare key may contain Unicode alphanumeric characters, `_`, and `-`; use `["..."]` with JSON string escaping for any other key, including `["key.with.dots"]` and `["0"]`. An empty path or `$` addresses the whole document. Array indices are non-negative, and a path never coerces an object into an array or the reverse.
+
+`data.json.get` prints compact JSON by default. `--raw` prints string values as unquoted text while leaving other values as JSON. `--default VALUE` prints literal fallback text only when a member or element is absent; traversing through a scalar is an error and does not use the default.
+
+`data.json.set` inserts `VALUE` as a JSON string unless `--json` is given, in which case it must be exactly one JSON value. Missing intermediate objects are created, array elements can only be appended at the current end, and existing scalars are never replaced implicitly. Replacing an existing member keeps its position.
+
+`data.json.del` removes an object member or array element. Deleting an array element shifts later elements down. Missing values, wrong container types, and attempts to delete the document root are errors unless `--ignore-missing` covers an absent final value.
+
+`data.json.has` prints `true` or `false` for a valid query and exits 0 either way. Missing values and traversal through the wrong container type both count as absent. With `--quiet` it prints nothing and exits 0 when present or 4 when absent.
+
+`data.json.merge BASE OVERLAY [OVERLAY...]` merges files from left to right using RFC 7396 JSON Merge Patch semantics. Objects merge recursively, a `null` member in an overlay removes that member, and arrays and non-object values replace the previous value. At the root, a non-object overlay replaces the document. A member that is absent is a no-op when removed. `-` may appear once to read that layer from stdin. Existing member positions are kept, new members are appended, and numeric spelling is preserved. Use `data.json.set --json` after merging if a configuration needs an explicit `null` value.
+
+`data.json.fmt` pretty-prints with two spaces by default, removes insignificant whitespace with `--minify`, and recursively sorts object members by Unicode code point with `--sort-keys`. It preserves member order unless sorting is requested, and preserves numeric spelling such as `1.0`, `1e+02`, and `-0`.
+
+Input must be one standard JSON value: comments, trailing commas, `NaN`, and trailing content are rejected. Duplicate object members are rejected because they make paths and formatting ambiguous. Key order and numeric spelling are preserved; whitespace and escape spelling may change. An optional UTF-8 BOM is accepted, nesting is limited to 256 levels, and a document is held in memory while it is processed.
+
+The data commands use these exit codes:
+
+| Status | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | I/O or resource failure, including a document deeper than 256 levels |
+| `2` | Usage error: bad option, missing operand, malformed path, or invalid `--json` value |
+| `3` | Input is not an acceptable JSON document, including invalid encoding or duplicate members |
+| `4` | The path is absent, cannot be updated or deleted, is absent for `data.json.has --quiet`, or the document root is deleted |
+
 ## Time Commands
 
 The `time.*` builtins read the clock, pause, and measure shell code:

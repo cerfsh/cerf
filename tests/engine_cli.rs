@@ -245,6 +245,9 @@ fn system_info_reports_fields_and_rejects_bad_arguments() {
 #[cfg(target_os = "linux")]
 #[test]
 fn system_info_matches_gnu_uname_output_on_linux() {
+    // GNU uname may report "unknown" for -p and -i even though cerf derives
+    // those fields from the machine name, so compare only the portable fields
+    // here. The derived fields get their own assertions below.
     let selections = [
         vec![],
         vec!["-s"],
@@ -252,12 +255,9 @@ fn system_info_matches_gnu_uname_output_on_linux() {
         vec!["-r"],
         vec!["-v"],
         vec!["-m"],
-        vec!["-p"],
-        vec!["-i"],
         vec!["-o"],
         vec!["-r", "-s"],
-        vec!["-snrvmpio"],
-        vec!["-a"],
+        vec!["-snrvmo"],
     ];
 
     for flags in selections {
@@ -279,6 +279,35 @@ fn system_info_matches_gnu_uname_output_on_linux() {
         );
         assert_eq!(output.status.code(), Some(0), "{script}");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn system_info_derives_processor_and_platform_from_machine() {
+    let run = |script: &str| cerf().args(["-c", script]).output().expect("run cerf");
+    let machine = run("sys.info -m");
+    assert_eq!(machine.status.code(), Some(0));
+    for flag in ["-p", "-i"] {
+        let field = run(&format!("sys.info {flag}"));
+        assert_eq!(field.status.code(), Some(0), "{flag}");
+        assert_eq!(field.stdout, machine.stdout, "{flag}");
+    }
+
+    let all = run("sys.info -a");
+    assert_eq!(all.status.code(), Some(0));
+    let mut machine = machine.stdout;
+    assert_eq!(machine.pop(), Some(b'\n'));
+    let machine = String::from_utf8(machine).expect("UTF-8 machine name");
+    // Build the expected line from the portable fields instead of assuming
+    // that GNU uname also derives -p and -i from the machine name.
+    let portable = run("sys.info -snrvm");
+    assert_eq!(portable.status.code(), Some(0));
+    let mut line = String::from_utf8(portable.stdout).expect("UTF-8 system fields");
+    assert_eq!(line.pop(), Some('\n'));
+    assert_eq!(
+        String::from_utf8(all.stdout).expect("UTF-8 all fields"),
+        format!("{line} {machine} {machine} GNU/Linux\n")
+    );
 }
 
 #[test]
@@ -3503,4 +3532,390 @@ fn external_prompt_command_receives_previous_status_and_current_directory() {
         ),
         "{output:?}"
     );
+}
+
+fn run_cerf_with_stdin(script: &str, input: &[u8]) -> std::process::Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args(["-c", script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    let mut stdin = child.stdin.take().expect("stdin");
+    if let Err(error) = stdin.write_all(input) {
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe,
+            "write stdin: {error}"
+        );
+    }
+    drop(stdin);
+    child.wait_with_output().expect("wait for cerf")
+}
+
+#[test]
+fn data_json_validate_uses_a_dedicated_invalid_document_status() {
+    let valid = run_cerf_with_stdin("data.json.validate", br#"{"ok":true}"#);
+    assert_eq!(valid.status.code(), Some(0));
+    assert!(valid.stdout.is_empty());
+
+    let invalid_inputs: &[&[u8]] = &[b"{]", br#"{"a":1,"a":2}"#, b"true false"];
+    for &invalid in invalid_inputs {
+        let output = run_cerf_with_stdin("data.json.validate", invalid);
+        assert_eq!(output.status.code(), Some(3), "input was {invalid:?}");
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("invalid JSON"));
+    }
+}
+
+#[test]
+fn data_json_validate_reads_files_and_keeps_io_errors_separate() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let file = directory.path().join("document.json");
+    std::fs::write(&file, "\n[1, 2]\n").expect("write JSON");
+
+    let output = cerf()
+        .args(["-c", &format!("data.json.validate '{}'", file.display())])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+
+    let missing = cerf()
+        .args([
+            "-c",
+            &format!(
+                "data.json.validate '{}/missing.json'",
+                directory.path().display()
+            ),
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+
+    let usage = run_cerf_with_stdin("data.json.validate --unknown", b"{}");
+    assert_eq!(usage.status.code(), Some(2));
+}
+
+#[test]
+fn data_json_get_reads_nested_values_and_quotes_keys() {
+    let output = run_cerf_with_stdin("data.json.get 'a[0].b'", br#"{"a":[{"b":"x"}],"empty":""}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"\"x\"\n");
+
+    let output = run_cerf_with_stdin(
+        r#"data.json.get '["key.with.dots"]'"#,
+        br#"{"key.with.dots":true}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"true\n");
+
+    let output = run_cerf_with_stdin("data.json.get '$'", b"[1,2]");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"[1,2]\n");
+}
+
+#[test]
+fn data_json_get_raw_decodes_strings_and_leaves_other_types_as_json() {
+    let output = run_cerf_with_stdin(
+        "data.json.get --raw message",
+        br#"{"message":"line one\nline two"}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"line one\nline two\n");
+
+    let output = run_cerf_with_stdin("data.json.get --raw n", br#"{"n":1.0}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"1.0\n");
+}
+
+#[test]
+fn data_json_get_defaults_only_cover_absent_paths() {
+    let output = run_cerf_with_stdin(
+        "data.json.get --default fallback missing",
+        br#"{"present":1}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"fallback\n");
+
+    let output = run_cerf_with_stdin(
+        "data.json.get --raw --default '' missing",
+        br#"{"present":1}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"\n");
+
+    let output = run_cerf_with_stdin(
+        "data.json.get --default fallback scalar.child",
+        br#"{"scalar":1}"#,
+    );
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("expected object"));
+}
+
+#[test]
+fn data_json_get_keeps_usage_invalid_and_missing_failures_distinct() {
+    let missing = run_cerf_with_stdin("data.json.get a.b", b"{}");
+    assert_eq!(missing.status.code(), Some(4));
+    assert!(missing.stdout.is_empty());
+
+    let invalid = run_cerf_with_stdin("data.json.get a", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+    assert!(invalid.stdout.is_empty());
+
+    let bad_path = run_cerf_with_stdin("data.json.get 'a['", b"{}");
+    assert_eq!(bad_path.status.code(), Some(2));
+    assert!(bad_path.stdout.is_empty());
+
+    let usage = run_cerf_with_stdin("data.json.get", b"{}");
+    assert_eq!(usage.status.code(), Some(2));
+}
+
+#[test]
+fn data_json_has_prints_booleans_for_existing_missing_and_wrong_type_paths() {
+    let present = run_cerf_with_stdin("data.json.has 'a[0].b'", br#"{"a":[{"b":null}]}"#);
+    assert_eq!(present.status.code(), Some(0));
+    assert_eq!(present.stdout, b"true\n");
+
+    let missing = run_cerf_with_stdin("data.json.has a.b", br#"{"a":{}}"#);
+    assert_eq!(missing.status.code(), Some(0));
+    assert_eq!(missing.stdout, b"false\n");
+
+    let wrong_type = run_cerf_with_stdin("data.json.has a.b", br#"{"a":1}"#);
+    assert_eq!(wrong_type.status.code(), Some(0));
+    assert_eq!(wrong_type.stdout, b"false\n");
+
+    let root = run_cerf_with_stdin("data.json.has '$'", b"null");
+    assert_eq!(root.status.code(), Some(0));
+    assert_eq!(root.stdout, b"true\n");
+}
+
+#[test]
+fn data_json_has_quiet_uses_exit_status_without_output() {
+    let present = run_cerf_with_stdin("data.json.has --quiet a", br#"{"a":false}"#);
+    assert_eq!(present.status.code(), Some(0));
+    assert!(present.stdout.is_empty());
+
+    let absent = run_cerf_with_stdin("data.json.has --quiet missing", b"{}");
+    assert_eq!(absent.status.code(), Some(4));
+    assert!(absent.stdout.is_empty());
+    assert!(absent.stderr.is_empty());
+
+    let invalid = run_cerf_with_stdin("data.json.has --quiet a", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+    assert!(!invalid.stderr.is_empty());
+
+    let bad_path = run_cerf_with_stdin("data.json.has 'a['", b"{}");
+    assert_eq!(bad_path.status.code(), Some(2));
+}
+
+#[test]
+fn data_json_merge_layers_files_and_stdin_with_merge_patch_semantics() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let defaults = directory.path().join("default.json");
+    let local = directory.path().join("local.json");
+    std::fs::write(
+        &defaults,
+        br#"{"host":"localhost","port":80,"limits":{"min":1}}"#,
+    )
+    .expect("write defaults");
+    std::fs::write(&local, br#"{"port":8080,"limits":{"max":5}}"#).expect("write local");
+
+    let command = format!(
+        "data.json.merge '{}' '{}' -",
+        defaults.display(),
+        local.display()
+    );
+    let output = run_cerf_with_stdin(
+        &command,
+        br#"{"port":null,"limits":{"min":null},"name":"env"}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        output.stdout,
+        b"{\"host\":\"localhost\",\"limits\":{\"max\":5},\"name\":\"env\"}\n"
+    );
+}
+
+#[test]
+fn data_json_merge_replaces_non_objects_and_reports_bad_layers() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let base = directory.path().join("base.json");
+    let array = directory.path().join("array.json");
+    let invalid = directory.path().join("invalid.json");
+    std::fs::write(&base, br#"{"items":[1,2]}"#).expect("write base");
+    std::fs::write(&array, br#"{"items":[3]}"#).expect("write array");
+    std::fs::write(&invalid, b"{]").expect("write invalid");
+
+    let command = format!("data.json.merge '{}' '{}'", base.display(), array.display());
+    let output = run_cerf_with_stdin(&command, b"");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"items\":[3]}\n");
+
+    let command = format!(
+        "data.json.merge '{}' '{}'",
+        base.display(),
+        invalid.display()
+    );
+    let output = run_cerf_with_stdin(&command, b"");
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid.json"));
+
+    let duplicate_stdin = run_cerf_with_stdin("data.json.merge - -", b"{}");
+    assert_eq!(duplicate_stdin.status.code(), Some(2));
+
+    let missing_layer = run_cerf_with_stdin("data.json.merge '{}'", b"");
+    assert_eq!(missing_layer.status.code(), Some(2));
+}
+
+#[test]
+fn data_json_set_inserts_strings_unless_json_is_requested() {
+    let output = run_cerf_with_stdin("data.json.set flag true", b"{}");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"flag\":\"true\"}\n");
+
+    let output = run_cerf_with_stdin("data.json.set --json n -1", br#"{"n":0}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"n\":-1}\n");
+
+    let output = run_cerf_with_stdin("data.json.set --json a[1] '{\"x\":true}'", br#"{"a":[0]}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"a\":[0,{\"x\":true}]}\n");
+}
+
+#[test]
+fn data_json_set_replaces_the_root_and_preserves_order() {
+    let output = run_cerf_with_stdin(
+        r#"data.json.set --json '$' '{"new":1}'"#,
+        br#"{"old":[1,2]}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"new\":1}\n");
+
+    let output = run_cerf_with_stdin("data.json.set b changed", br#"{"a":1,"b":"old","c":3}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"a\":1,\"b\":\"changed\",\"c\":3}\n");
+}
+
+#[test]
+fn data_json_set_refuses_implicit_scalar_replacement_and_array_gaps() {
+    let scalar = run_cerf_with_stdin("data.json.set a.b x", br#"{"a":1}"#);
+    assert_eq!(scalar.status.code(), Some(4));
+    assert!(scalar.stdout.is_empty());
+
+    let gap = run_cerf_with_stdin("data.json.set a[1].x x", br#"{"a":[]}"#);
+    assert_eq!(gap.status.code(), Some(4));
+    assert!(gap.stdout.is_empty());
+
+    let invalid = run_cerf_with_stdin("data.json.set a x", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+
+    let bad_value = run_cerf_with_stdin("data.json.set --json a '{]'", b"{]");
+    assert_eq!(bad_value.status.code(), Some(2));
+}
+
+#[test]
+fn data_json_del_removes_members_and_compacts_arrays() {
+    let output = run_cerf_with_stdin("data.json.del b", br#"{"a":1,"b":"old","c":3}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"a\":1,\"c\":3}\n");
+
+    let output = run_cerf_with_stdin("data.json.del 'a[1]'", br#"{"a":[0,1,2]}"#);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"{\"a\":[0,2]}\n");
+}
+
+#[test]
+fn data_json_del_reports_missing_and_wrong_types_but_can_ignore_a_missing_leaf() {
+    let missing = run_cerf_with_stdin("data.json.del a.b", br#"{"a":{}}"#);
+    assert_eq!(missing.status.code(), Some(4));
+    assert!(missing.stdout.is_empty());
+
+    let ignored = run_cerf_with_stdin(
+        "data.json.del --ignore-missing a.b",
+        br#"{"a":{"keep":true}}"#,
+    );
+    assert_eq!(ignored.status.code(), Some(0));
+    assert_eq!(ignored.stdout, b"{\"a\":{\"keep\":true}}\n");
+
+    let parent = run_cerf_with_stdin("data.json.del --ignore-missing a.b", br#"{"a":1}"#);
+    assert_eq!(parent.status.code(), Some(4));
+
+    let root = run_cerf_with_stdin("data.json.del '$'", br#"{"a":1}"#);
+    assert_eq!(root.status.code(), Some(4));
+
+    let invalid = run_cerf_with_stdin("data.json.del a", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+}
+
+#[test]
+fn data_json_fmt_pretty_prints_minifies_and_sorts() {
+    let document = br#"{"z":{"b":1,"a":[true,false]},"a":3}"#;
+    let pretty = run_cerf_with_stdin("data.json.fmt", document);
+    assert_eq!(pretty.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(pretty.stdout).expect("UTF-8"),
+        "{\n  \"z\": {\n    \"b\": 1,\n    \"a\": [\n      true,\n      false\n    ]\n  },\n  \"a\": 3\n}\n"
+    );
+
+    let minified = run_cerf_with_stdin("data.json.fmt --minify --sort-keys", document);
+    assert_eq!(minified.status.code(), Some(0));
+    assert_eq!(
+        minified.stdout,
+        b"{\"a\":3,\"z\":{\"a\":[true,false],\"b\":1}}\n"
+    );
+
+    let invalid = run_cerf_with_stdin("data.json.fmt", b"{]");
+    assert_eq!(invalid.status.code(), Some(3));
+    assert!(invalid.stdout.is_empty());
+}
+
+#[test]
+fn data_json_fmt_reads_a_file_and_honors_redirects() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("input.json");
+    let output = directory.path().join("output.json");
+    std::fs::write(&input, "{\n  \"b\": 2, \"a\": 1\n}\n").expect("write input");
+    let script = format!(
+        "data.json.fmt --sort-keys '{}' > '{}'",
+        input.display(),
+        output.display()
+    );
+    let result = cerf().args(["-c", &script]).output().expect("run cerf");
+    assert_eq!(result.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(output).expect("formatted output"),
+        "{\n  \"a\": 1,\n  \"b\": 2\n}\n"
+    );
+}
+
+#[test]
+fn data_json_commands_compose_through_pipes() {
+    let output = run_cerf_with_stdin(
+        "data.json.set --json 'a[1]' '{\"name\":\"new\"}' | data.json.fmt --minify --sort-keys | data.json.get --raw 'a[1].name'",
+        br#"{"a":[{"name":"old"}]}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"new\n");
+}
+
+#[test]
+fn data_json_resource_limit_is_distinct_from_invalid_json() {
+    let allowed = format!("{}0{}", "[".repeat(256), "]".repeat(256));
+    let valid = run_cerf_with_stdin("data.json.validate", allowed.as_bytes());
+    assert_eq!(valid.status.code(), Some(0));
+
+    let too_deep = format!("{}0{}", "[".repeat(257), "]".repeat(257));
+    let resource = run_cerf_with_stdin("data.json.validate", too_deep.as_bytes());
+    assert_eq!(resource.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&resource.stderr).contains("nesting exceeds 256"));
+
+    let encoding = run_cerf_with_stdin("data.json.validate", b"\"\xff\"");
+    assert_eq!(encoding.status.code(), Some(3));
 }

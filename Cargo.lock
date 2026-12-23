@@ -200,6 +200,7 @@ dependencies = [
  "dirs",
  "glob",
  "hickory-resolver",
+ "indexmap",
  "jwalk",
  "netstat2",
  "nix 0.32.0",
