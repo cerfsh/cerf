@@ -3504,3 +3504,67 @@ fn external_prompt_command_receives_previous_status_and_current_directory() {
         "{output:?}"
     );
 }
+
+fn run_cerf_with_stdin(script: &str, input: &[u8]) -> std::process::Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args(["-c", script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(input)
+        .expect("write stdin");
+    child.wait_with_output().expect("wait for cerf")
+}
+
+#[test]
+fn data_json_validate_uses_a_dedicated_invalid_document_status() {
+    let valid = run_cerf_with_stdin("data.json.validate", br#"{"ok":true}"#);
+    assert_eq!(valid.status.code(), Some(0));
+    assert!(valid.stdout.is_empty());
+
+    let invalid_inputs: &[&[u8]] = &[b"{]", br#"{"a":1,"a":2}"#, b"true false"];
+    for &invalid in invalid_inputs {
+        let output = run_cerf_with_stdin("data.json.validate", invalid);
+        assert_eq!(output.status.code(), Some(3), "input was {invalid:?}");
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("invalid JSON"));
+    }
+}
+
+#[test]
+fn data_json_validate_reads_files_and_keeps_io_errors_separate() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let file = directory.path().join("document.json");
+    std::fs::write(&file, "\n[1, 2]\n").expect("write JSON");
+
+    let output = cerf()
+        .args(["-c", &format!("data.json.validate '{}'", file.display())])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0));
+
+    let missing = cerf()
+        .args([
+            "-c",
+            &format!(
+                "data.json.validate '{}/missing.json'",
+                directory.path().display()
+            ),
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+
+    let usage = run_cerf_with_stdin("data.json.validate --unknown", b"{}");
+    assert_eq!(usage.status.code(), Some(2));
+}

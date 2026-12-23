@@ -1,0 +1,34 @@
+mod error;
+mod io;
+mod model;
+mod parse;
+mod validate;
+
+use crate::engine::state::ExecutionResult;
+use error::Error;
+use model::JsonValue;
+use parse::{ParseErrorKind, parse_document};
+
+pub fn report(command: &str, outcome: Result<(), Error>) -> (ExecutionResult, i32) {
+    match outcome {
+        Ok(()) => (ExecutionResult::KeepRunning, 0),
+        Err(error) => {
+            eprintln!("cerf: {command}: {}", error.message());
+            (ExecutionResult::KeepRunning, error.code())
+        }
+    }
+}
+
+pub(crate) fn decode_document(input: &[u8]) -> Result<JsonValue, Error> {
+    parse_document(input).map_err(|error| {
+        let message = error.describe(input);
+        match error.kind {
+            ParseErrorKind::Depth => Error::resource(message),
+            ParseErrorKind::Syntax | ParseErrorKind::DuplicateKey | ParseErrorKind::Encoding => {
+                Error::invalid_json(format!("invalid JSON: {message}"))
+            }
+        }
+    })
+}
+
+pub use validate::COMMAND_INFO as COMMAND_INFO_VALIDATE;

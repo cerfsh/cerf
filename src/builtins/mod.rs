@@ -4,6 +4,7 @@ pub mod boolean;
 pub mod builtin_cmd;
 pub mod cd;
 pub mod command_cmd;
+pub mod data;
 pub mod declare;
 pub mod dirs;
 pub mod echo;
