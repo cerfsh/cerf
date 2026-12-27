@@ -859,6 +859,7 @@ fn init_default_aliases() -> HashMap<String, String> {
         ("clear", "sys.clear"),
         ("exec", "sys.exec"),
         ("uname", "sys.info"),
+        ("which", "sys.which"),
         ("history", "sys.history"),
         ("help", "sys.help"),
         ("type", "sys.type"),

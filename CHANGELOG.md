@@ -16,6 +16,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `sys.which` locates executable commands in `PATH` (or at an explicit path)
+  with `-a`/`--all`, `-s`/`--silent`, `--help`, and `--version`, with `which`
+  as a default alias.
 - `sys.info` prints kernel and platform information using `uname`-compatible
   fields and flags (`-a`, `-s`, `-n`, `-r`, `-v`, `-m`, `-p`, `-i`, `-o`, and
   their long forms), with `uname` as a default alias.

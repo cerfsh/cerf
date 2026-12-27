@@ -356,6 +356,16 @@ sys.info -sr
 sys.info -a
 ```
 
+`sys.which` locates executable commands in `PATH` (or at an explicit path),
+supporting `-a` / `--all` to list all matches and `-s` / `--silent` to check
+availability without output. `which` is a default alias for `sys.which`.
+
+```cerf
+which sh
+sys.which -a sh
+sys.which -s cargo
+```
+
 ## Scripting Best Practices
 
 When writing scripts for Cerf, it is recommended to use the **namespaced command syntax** (e.g., `dir.cd` instead of `cd`).
@@ -366,6 +376,7 @@ Most common commands in Cerf are actually aliases to their namespaced counterpar
 - `echo` → `io.echo`
 - `exit` → `sys.exit`
 - `uname` → `sys.info`
+- `which` → `sys.which`
 
 ### Why use Namespaces?
 

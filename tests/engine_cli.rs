@@ -311,6 +311,300 @@ fn system_info_derives_processor_and_platform_from_machine() {
 }
 
 #[test]
+fn system_which_command_is_registered_with_which_alias() {
+    let builtin = cerf()
+        .args(["-c", "sys.type sys.which"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(builtin.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&builtin.stdout).contains("is a shell builtin"),
+        "{}",
+        String::from_utf8_lossy(&builtin.stdout)
+    );
+
+    let alias = cerf()
+        .args(["-c", "sys.type which"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(alias.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&alias.stdout).contains("is aliased to `sys.which`"),
+        "{}",
+        String::from_utf8_lossy(&alias.stdout)
+    );
+}
+
+#[test]
+fn system_which_reports_usage_errors_help_and_version() {
+    let run = |script: &str| cerf().args(["-c", script]).output().expect("run cerf");
+
+    for script in [
+        "sys.which",
+        "sys.which -a",
+        "sys.which -s",
+        "sys.which --",
+        "sys.which --bogus sh",
+        "sys.which -z sh",
+        "sys.which -az sh",
+        "which -z sh",
+    ] {
+        let output = run(script);
+        assert_eq!(output.status.code(), Some(2), "{script}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("cerf: sys.which:"),
+            "{script}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let help = run("sys.which --help");
+    assert_eq!(help.status.code(), Some(0), "{help:?}");
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--silent"));
+
+    let version = run("sys.which --version");
+    assert_eq!(version.status.code(), Some(0), "{version:?}");
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with("sys.which (cerf) "));
+}
+
+#[cfg(unix)]
+#[test]
+fn system_which_resolves_executables_flags_redirects_and_unexported_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let dir_a = directory.path().join("a");
+    let dir_b = directory.path().join("b");
+    let dir_c = directory.path().join("c");
+    std::fs::create_dir_all(&dir_a).expect("mkdir a");
+    std::fs::create_dir_all(&dir_b).expect("mkdir b");
+    std::fs::create_dir_all(&dir_c).expect("mkdir c");
+
+    // Non-executable file and directory in dir_a must be skipped.
+    std::fs::write(dir_a.join("tool"), "not executable\n").expect("write nonexec");
+    std::fs::create_dir(dir_a.join("dir_as_cmd")).expect("mkdir dir_as_cmd");
+
+    let tool_b = dir_b.join("tool");
+    let tool_c = dir_c.join("tool");
+    let dash_cmd = dir_b.join("-dash");
+    let second_cmd = dir_b.join("other");
+    for file in [&tool_b, &tool_c, &dash_cmd, &second_cmd] {
+        std::fs::write(file, "#!/bin/sh\necho ok\n").expect("write executable");
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    let path_env = format!(
+        "{}:{}:{}",
+        dir_a.display(),
+        dir_b.display(),
+        dir_c.display()
+    );
+
+    // Default resolves first executable via alias and builtin.
+    for cmd in ["which tool", "sys.which tool"] {
+        let out = cerf()
+            .args(["-c", cmd])
+            .env("PATH", &path_env)
+            .output()
+            .expect("run cerf");
+        assert_eq!(out.status.code(), Some(0), "{cmd}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("{}\n", tool_b.display())
+        );
+        assert!(out.stderr.is_empty());
+    }
+
+    // `-a` and `--all` print all matching executables in PATH order.
+    for flag in ["-a", "--all"] {
+        let out = cerf()
+            .args(["-c", &format!("which {flag} tool")])
+            .env("PATH", &path_env)
+            .output()
+            .expect("run cerf");
+        assert_eq!(out.status.code(), Some(0), "{flag}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("{}\n{}\n", tool_b.display(), tool_c.display())
+        );
+    }
+
+    // `-s` / `--silent` / `-as` / `-sa` print nothing and reflect status.
+    for flag in ["-s", "--silent", "-as", "-sa"] {
+        let found = cerf()
+            .args(["-c", &format!("which {flag} tool other")])
+            .env("PATH", &path_env)
+            .output()
+            .expect("run cerf");
+        assert_eq!(found.status.code(), Some(0), "{flag}: {found:?}");
+        assert!(found.stdout.is_empty());
+        assert!(found.stderr.is_empty());
+
+        let missing = cerf()
+            .args(["-c", &format!("which {flag} tool missing")])
+            .env("PATH", &path_env)
+            .output()
+            .expect("run cerf");
+        assert_eq!(missing.status.code(), Some(1), "{flag}: {missing:?}");
+        assert!(missing.stdout.is_empty());
+        assert!(missing.stderr.is_empty());
+    }
+
+    // Mixed found and missing operands print found ones and exit 1.
+    let mixed = cerf()
+        .args(["-c", "which tool missing_cmd other dir_as_cmd"])
+        .env("PATH", &path_env)
+        .output()
+        .expect("run cerf");
+    assert_eq!(mixed.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&mixed.stdout),
+        format!("{}\n{}\n", tool_b.display(), second_cmd.display())
+    );
+    assert!(mixed.stderr.is_empty());
+
+    // Options stop after `--` or the first operand.
+    let dash_operand = cerf()
+        .args(["-c", "which -- -dash"])
+        .env("PATH", &path_env)
+        .output()
+        .expect("run cerf");
+    assert_eq!(dash_operand.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&dash_operand.stdout),
+        format!("{}\n", dash_cmd.display())
+    );
+
+    let flag_after_operand = cerf()
+        .args(["-c", "which tool -a"])
+        .env("PATH", &path_env)
+        .output()
+        .expect("run cerf");
+    assert_eq!(flag_after_operand.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&flag_after_operand.stdout),
+        format!("{}\n", tool_b.display())
+    );
+
+    // Direct path works even when PATH is empty; bare command does not match with PATH="".
+    let direct = cerf()
+        .args(["-c", "PATH=''; which ./tool"])
+        .current_dir(&dir_b)
+        .output()
+        .expect("run cerf");
+    assert_eq!(direct.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&direct.stdout), "./tool\n");
+
+    let empty_path_bare = cerf()
+        .args(["-c", "PATH=''; which tool"])
+        .current_dir(&dir_b)
+        .output()
+        .expect("run cerf");
+    assert_eq!(empty_path_bare.status.code(), Some(1));
+    assert!(empty_path_bare.stdout.is_empty());
+
+    // Leading colon in PATH searches `.` and renders `./cmd`.
+    let leading_colon = cerf()
+        .args(["-c", &format!("PATH=':{}'; which tool", dir_c.display())])
+        .current_dir(&dir_b)
+        .output()
+        .expect("run cerf");
+    assert_eq!(leading_colon.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&leading_colon.stdout), "./tool\n");
+
+    // Unexported shell PATH is respected by `sys.which`.
+    let unexported = cerf()
+        .args([
+            "-c",
+            &format!("unset PATH; PATH='{}'; which tool", dir_c.display()),
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(unexported.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&unexported.stdout),
+        format!("{}\n", tool_c.display())
+    );
+
+    // Redirects, pipelines, and command substitution work cleanly.
+    let out_file = directory.path().join("which.out");
+    let scripted = cerf()
+        .args([
+            "-c",
+            &format!(
+                "which tool > '{}'; which tool | str.trim; io.echo \"$(which other)\"",
+                out_file.display()
+            ),
+        ])
+        .env("PATH", &path_env)
+        .output()
+        .expect("run cerf");
+    assert_eq!(scripted.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(&out_file).expect("read redirect"),
+        format!("{}\n", tool_b.display())
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&scripted.stdout),
+        format!("{}\n{}\n", tool_b.display(), second_cmd.display())
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn system_which_matches_linux_which_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let first = directory.path().join("first");
+    let second = directory.path().join("second");
+    std::fs::create_dir(&first).expect("mkdir first");
+    std::fs::create_dir(&second).expect("mkdir second");
+
+    let alpha_1 = first.join("alpha");
+    let alpha_2 = second.join("alpha");
+    let beta = second.join("beta");
+    for file in [&alpha_1, &alpha_2, &beta] {
+        std::fs::write(file, "#!/bin/sh\n").expect("write");
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let path_env = format!("{}:{}", first.display(), second.display());
+
+    let cases: &[&[&str]] = &[
+        &["alpha"],
+        &["-a", "alpha"],
+        &["-s", "alpha"],
+        &["-as", "alpha"],
+        &["missing"],
+        &["-s", "missing"],
+        &["alpha", "missing", "beta"],
+        &["-a", "alpha", "beta"],
+        &["/bin/sh"],
+        &["alpha", "-a"],
+    ];
+
+    for args in cases {
+        let Ok(expected) = Command::new("/usr/bin/which")
+            .args(*args)
+            .env("PATH", &path_env)
+            .output()
+        else {
+            return;
+        };
+
+        let script = format!("sys.which {}", args.join(" "));
+        let actual = cerf()
+            .args(["-c", &script])
+            .env("PATH", &path_env)
+            .output()
+            .expect("run cerf");
+        assert_eq!(actual.status.code(), expected.status.code(), "{script}");
+        assert_eq!(actual.stdout, expected.stdout, "{script}");
+        assert_eq!(actual.stderr, expected.stderr, "{script}");
+    }
+}
+
+#[test]
 fn path_commands_return_components_and_relative_paths() {
     let output = cerf()
         .args([

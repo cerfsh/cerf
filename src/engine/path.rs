@@ -252,90 +252,182 @@ fn normal_components(path: &Path) -> Vec<OsString> {
 }
 
 pub fn find_executable(cmd: &str) -> Option<PathBuf> {
-    let cmd_path = expand_home(cmd);
-
-    // 1. If it has a separator, check it directly
-    if cmd.contains('/') || (cfg!(windows) && cmd.contains('\\')) {
-        return check_path(cmd_path);
-    }
-
-    // 2. Search PATH
-    if let Ok(paths) = std::env::var("PATH") {
-        for path in std::env::split_paths(&paths) {
-            if let Some(found) = check_path(path.join(cmd)) {
-                return Some(found);
-            }
-        }
-    }
-
-    // 3. Search current directory on Windows (traditional behavior)
-    #[cfg(windows)]
-    {
-        if let Ok(cwd) = std::env::current_dir()
-            && let Some(found) = check_path(cwd.join(cmd))
-        {
-            return Some(found);
-        }
-    }
-
-    None
+    let path_var = std::env::var("PATH").ok();
+    let pathext_var = std::env::var("PATHEXT").ok();
+    find_executables(cmd, path_var.as_deref(), pathext_var.as_deref(), false)
+        .into_iter()
+        .next()
 }
 
-fn check_path(p: PathBuf) -> Option<PathBuf> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
+pub fn find_executables(
+    cmd: &str,
+    path_var: Option<&str>,
+    pathext_var: Option<&str>,
+    all: bool,
+) -> Vec<PathBuf> {
+    if cmd.is_empty() {
+        return Vec::new();
+    }
 
-        // A non-executable file earlier in PATH must not shadow a real
-        // executable later in the list.
-        if let Ok(metadata) = p.metadata()
-            && metadata.is_file()
-            && metadata.permissions().mode() & 0o111 != 0
-        {
-            return Some(p);
+    let mut matches = Vec::new();
+
+    // 1. If it has a separator, check it directly.
+    if cmd.contains('/') || (cfg!(windows) && cmd.contains('\\')) {
+        let cmd_path = expand_home(cmd);
+        collect_path_matches(cmd_path, pathext_var, all, &mut matches);
+        return matches;
+    }
+
+    // 2. Search PATH.
+    #[cfg(windows)]
+    let mut path_entries = Vec::new();
+    if let Some(paths) = path_var
+        && !paths.is_empty()
+    {
+        for dir in std::env::split_paths(paths) {
+            #[cfg(unix)]
+            let dir = if dir.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                dir
+            };
+            #[cfg(windows)]
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            #[cfg(windows)]
+            path_entries.push(dir.clone());
+
+            collect_path_matches(dir.join(cmd), pathext_var, all, &mut matches);
+            if !all && !matches.is_empty() {
+                return matches;
+            }
         }
     }
 
+    // 3. Search current directory on Windows (traditional behavior).
     #[cfg(windows)]
     {
-        let pathext =
-            std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
-        let pathext_list: Vec<_> = pathext
-            .split(';')
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_uppercase())
-            .collect();
-
-        // 1. If it already has an extension that's in PATHEXT, try it as is first.
-        if let Some(ext) = p.extension() {
-            let ext_dot = format!(".{}", ext.to_string_lossy().to_uppercase());
-            if pathext_list.iter().any(|e| e == &ext_dot) && p.is_file() {
-                return Some(p);
+        if let Ok(cwd) = std::env::current_dir() {
+            let cwd_in_path = path_entries
+                .iter()
+                .any(|entry| same_file::is_same_file(entry, &cwd).unwrap_or(false));
+            if !cwd_in_path {
+                collect_path_matches(cwd.join(cmd), pathext_var, all, &mut matches);
             }
-        }
-
-        // 2. Try appending extensions from PATHEXT.
-        for ext in &pathext_list {
-            let mut os_str = p.clone().into_os_string();
-            if !ext.starts_with('.') {
-                os_str.push(".");
-            }
-            os_str.push(ext);
-            let p_ext = PathBuf::from(os_str);
-
-            if p_ext.is_file() {
-                return Some(p_ext);
-            }
-        }
-
-        // 3. Fallback: try as-is only if we didn't already try it in step 1.
-        // This handles extensionless files (though they might fail to exec).
-        if p.is_file() {
-            return Some(p);
         }
     }
 
-    None
+    matches
+}
+
+#[cfg(unix)]
+fn is_executable_file(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    // A non-executable file earlier in PATH must not shadow a real
+    // executable later in the list.
+    let Ok(metadata) = p.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(not(target_os = "android"))]
+    let access_result = nix::unistd::faccessat(
+        nix::fcntl::AT_FDCWD,
+        p,
+        nix::unistd::AccessFlags::X_OK,
+        nix::fcntl::AtFlags::AT_EACCESS,
+    );
+    #[cfg(target_os = "android")]
+    let access_result = nix::unistd::access(p, nix::unistd::AccessFlags::X_OK);
+
+    match access_result {
+        Ok(()) => true,
+        Err(nix::errno::Errno::ENOSYS) => metadata.permissions().mode() & 0o111 != 0,
+        Err(_) => false,
+    }
+}
+
+#[cfg(unix)]
+fn collect_path_matches(
+    p: PathBuf,
+    _pathext_var: Option<&str>,
+    _all: bool,
+    matches: &mut Vec<PathBuf>,
+) {
+    if is_executable_file(&p) {
+        matches.push(p);
+    }
+}
+
+#[cfg(windows)]
+fn collect_path_matches(
+    p: PathBuf,
+    pathext_var: Option<&str>,
+    all: bool,
+    matches: &mut Vec<PathBuf>,
+) {
+    let pathext = pathext_var.unwrap_or(".COM;.EXE;.BAT;.CMD");
+    let mut pathext_list: Vec<String> = Vec::new();
+    for ext in pathext.split(';').filter(|s| !s.is_empty()) {
+        let normalized = if ext.starts_with('.') {
+            ext.to_uppercase()
+        } else {
+            format!(".{}", ext.to_uppercase())
+        };
+        if !pathext_list.contains(&normalized) {
+            pathext_list.push(normalized);
+        }
+    }
+
+    // 1. If it already has an extension that's in PATHEXT, try it as is first.
+    let mut checked_as_is = false;
+    if let Some(ext) = p.extension() {
+        let ext_dot = format!(".{}", ext.to_string_lossy().to_uppercase());
+        if pathext_list.iter().any(|e| e == &ext_dot) {
+            checked_as_is = true;
+            if p.is_file() {
+                matches.push(p.clone());
+                if !all {
+                    return;
+                }
+            }
+        }
+    }
+
+    // 2. Try appending extensions from PATHEXT.
+    for ext in &pathext_list {
+        let mut os_str = p.clone().into_os_string();
+        os_str.push(ext);
+        let p_ext = PathBuf::from(os_str);
+
+        if p_ext.is_file() {
+            matches.push(p_ext);
+            if !all {
+                return;
+            }
+        }
+    }
+
+    // 3. Fallback: try as-is only if we didn't already try it in step 1.
+    // This handles extensionless files (though they might fail to exec).
+    if !checked_as_is && p.is_file() {
+        matches.push(p);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn collect_path_matches(
+    p: PathBuf,
+    _pathext_var: Option<&str>,
+    _all: bool,
+    matches: &mut Vec<PathBuf>,
+) {
+    if p.is_file() {
+        matches.push(p);
+    }
 }
 
 #[cfg(test)]
@@ -463,5 +555,50 @@ mod tests {
             .expect("relative path"),
             PathBuf::from("..").join("target")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_executables_searches_path_direct_paths_and_respects_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        std::fs::create_dir(&first).expect("first dir");
+        std::fs::create_dir(&second).expect("second dir");
+
+        std::fs::create_dir(first.join("cmd")).expect("directory shadowing command");
+        let nonexec = first.join("plain");
+        std::fs::write(&nonexec, b"not executable\n").expect("write plain");
+
+        let cmd1 = first.join("cmd");
+        // Put executable in second and another executable named sub in first
+        let sub1 = first.join("sub");
+        let sub2 = second.join("sub");
+        std::fs::write(&sub1, b"#!/bin/sh\n").expect("write sub1");
+        std::fs::write(&sub2, b"#!/bin/sh\n").expect("write sub2");
+        std::fs::set_permissions(&sub1, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        std::fs::set_permissions(&sub2, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let path_val = format!("{}:{}", first.display(), second.display());
+        assert_eq!(
+            find_executables("sub", Some(&path_val), None, false),
+            vec![sub1.clone()]
+        );
+        assert_eq!(
+            find_executables("sub", Some(&path_val), None, true),
+            vec![sub1.clone(), sub2]
+        );
+        assert!(find_executables("cmd", Some(&path_val), None, false).is_empty());
+        assert!(find_executables("plain", Some(&path_val), None, false).is_empty());
+        assert!(find_executables("", Some(&path_val), None, false).is_empty());
+        assert!(find_executables("sub", Some(""), None, false).is_empty());
+        assert!(find_executables("sub", None, None, false).is_empty());
+
+        let direct = sub1.to_string_lossy().to_string();
+        assert_eq!(find_executables(&direct, None, None, false), vec![sub1]);
+        assert!(find_executables(&cmd1.to_string_lossy(), None, None, false).is_empty());
+        assert!(find_executables(&nonexec.to_string_lossy(), None, None, false).is_empty());
     }
 }
