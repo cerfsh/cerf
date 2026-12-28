@@ -800,9 +800,13 @@ fn execute_simple(
             }
             // Exported variables stay in sync with the process environment;
             // merely being present there is not enough (unexported variables
-            // inherited by the shell must not be overwritten).
+            // inherited by the shell must not be overwritten). A plain
+            // assignment keeps the export attribute, or the environment
+            // stops updating on the next assignment.
             let exported = state.get_var(key).is_some_and(|var| var.exported);
-            state.set_var(key, Variable::new_string(expanded_val.clone()));
+            let mut var = Variable::new_string(expanded_val.clone());
+            var.exported = exported;
+            state.set_var(key, var);
             if exported {
                 unsafe {
                     std::env::set_var(key, &expanded_val);
@@ -1577,7 +1581,18 @@ fn execute_node(
             let expanded_items = expand_globs(&expanded_items_vars);
             let mut final_code = 0;
             for item in expanded_items {
-                state.set_var(var, Variable::new_string(item.clone()));
+                // A loop variable keeps the export attribute of the variable
+                // it replaces, so exported variables stay in sync with the
+                // process environment on every iteration.
+                let exported = state.get_var(var).is_some_and(|v| v.exported);
+                let mut item_var = Variable::new_string(item.clone());
+                item_var.exported = exported;
+                state.set_var(var, item_var);
+                if exported {
+                    unsafe {
+                        std::env::set_var(var, &item);
+                    }
+                }
                 let (res, code) = execute_list(body.clone(), state);
                 match res {
                     ExecutionResult::Exit => return (res, code),
