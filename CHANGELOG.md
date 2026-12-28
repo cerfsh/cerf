@@ -38,6 +38,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   codes for success (`0`), I/O failure (`1`), usage error (`2`), invalid JSON
   (`3`), and an absent or unmodifiable path (`4`).
 
+### Fixed
+
+- Plain assignments, `for` loop variables, and `io.read` now keep the export
+  attribute of the variable they replace. Exported variables stay in sync with
+  the process environment across repeated assignments; previously the attribute
+  was lost on the first reassignment and child processes froze at the stale
+  value.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
