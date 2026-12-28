@@ -134,10 +134,12 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
             word
         };
 
-        state.set_var(
-            var_name,
-            crate::engine::state::Variable::new_string(val.to_string()),
-        );
+        // Keep the export attribute of the variable being read, or the
+        // environment stops updating on the next plain assignment.
+        let exported = state.get_var(var_name).is_some_and(|v| v.exported);
+        let mut read_var = crate::engine::state::Variable::new_string(val.to_string());
+        read_var.exported = exported;
+        state.set_var(var_name, read_var);
         if std::env::var(var_name).is_ok() {
             unsafe {
                 std::env::set_var(var_name, val);
