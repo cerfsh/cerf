@@ -72,7 +72,7 @@ pub fn pushd(
             ));
         }
 
-        state.previous_dir = Some(current.clone());
+        crate::builtins::cd::update_oldpwd(state, &current);
         state.dir_stack.push(current);
 
         crate::builtins::cd::update_pwd(state);
@@ -89,7 +89,7 @@ pub fn pushd(
         ));
     }
 
-    state.previous_dir = Some(current.clone());
+    crate::builtins::cd::update_oldpwd(state, &current);
     state.dir_stack.push(current);
 
     crate::builtins::cd::update_pwd(state);
@@ -117,7 +117,7 @@ pub fn popd(
         ));
     }
 
-    state.previous_dir = Some(current);
+    crate::builtins::cd::update_oldpwd(state, &current);
 
     crate::builtins::cd::update_pwd(state);
     run_dirs(state, stdout_redirect);
