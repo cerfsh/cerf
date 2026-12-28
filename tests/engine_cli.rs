@@ -1694,6 +1694,67 @@ fn readonly_and_export_attributes_are_consistent() {
 }
 
 #[test]
+fn plain_assignments_keep_the_export_attribute() {
+    // A plain assignment must keep the export attribute of the variable it
+    // replaces, or the process environment stops updating after the first
+    // reassignment and child processes see a stale value.
+    let output = cerf()
+        .args([
+            "-c",
+            "export FOO=1; FOO=2; FOO=3; printenv FOO; io.echo shell=$FOO",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "3\nshell=3\n");
+
+    let output = cerf()
+        .env("EDITOR", "nano")
+        .args([
+            "-c",
+            "EDITOR=vim; printenv EDITOR; EDITOR=emacs; printenv EDITOR; EDITOR=nano; printenv EDITOR",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "vim\nemacs\nnano\n"
+    );
+
+    // The loop variable keeps the export attribute on every iteration, so
+    // children started from the body see the current item.
+    let output = cerf()
+        .args(["-c", "export P=x; for P in a b { printenv P; }"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a\nb\n");
+
+    let output = cerf()
+        .args(["-c", "export FOO=1; for FOO in a b { }; printenv FOO"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "b\n");
+
+    // An unexported variable still never reaches the environment.
+    let output = cerf()
+        .args(["-c", "X=1; printenv X"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+
+    // io.read keeps the export attribute of the variable it fills.
+    let read_input = std::env::temp_dir().join("cerf-read-export-test.txt");
+    std::fs::write(&read_input, "val\n").expect("write read input");
+    let script = format!(
+        "export F=1; io.read F < \"{}\"; F=2; printenv F",
+        read_input.display()
+    );
+    let output = cerf().args(["-c", &script]).output().expect("run cerf");
+    let _ = std::fs::remove_file(&read_input);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n");
+}
+
+#[test]
 fn invalid_environment_names_report_errors_instead_of_panicking() {
     for script in ["declare -x =foo", "unset a=b", "export =foo"] {
         let output = cerf().args(["-c", script]).output().expect("run cerf");
