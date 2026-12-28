@@ -137,6 +137,7 @@ pub fn runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::engine::state::Variable;
 
     fn args(values: &[&str]) -> Vec<String> {
