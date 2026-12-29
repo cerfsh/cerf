@@ -1908,6 +1908,26 @@ fn printf_reuses_the_format_and_expands_b() {
 }
 
 #[test]
+fn printf_writes_numeric_escapes_as_bytes() {
+    let output = cerf()
+        .args(["-c", r"io.printf '雪:\xc3\xa9:\377:\000%s' ok"])
+        .output()
+        .expect("run cerf");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"\xe9\x9b\xaa:\xc3\xa9:\xff:\0ok");
+}
+
+#[test]
+fn printf_b_preserves_bytes_across_padding_reuse_and_stop() {
+    let output = cerf()
+        .args(["-c", r"io.printf '[%4.2b]' 'é\0377z' '\x80\cignored'"])
+        .output()
+        .expect("run cerf");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"[  \xc3\xa9\xff][   \x80");
+}
+
+#[test]
 fn type_exits_nonzero_for_missing_names() {
     let missing = cerf()
         .args(["-c", "type cerf-definitely-missing-command"])
