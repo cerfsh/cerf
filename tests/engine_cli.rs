@@ -3820,13 +3820,10 @@ fn a_command_may_follow_a_block_closed_by_brace_on_its_own_line() {
 #[test]
 fn a_hash_after_a_closing_brace_or_paren_continues_the_word() {
     let expansion = cerf()
-        .args(["-c", "io.echo ${HOME}#x"])
+        .args(["-c", "X=abc; io.echo ${X}#x"])
         .output()
         .expect("run cerf");
-    assert_eq!(
-        String::from_utf8_lossy(&expansion.stdout),
-        format!("{}#x\n", std::env::var("HOME").unwrap_or_default())
-    );
+    assert_eq!(String::from_utf8_lossy(&expansion.stdout), "abc#x\n");
     assert_eq!(expansion.status.code(), Some(0), "{expansion:?}");
 
     let substitution = cerf()
