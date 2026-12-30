@@ -43,7 +43,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
         // unset of a local variable touches the environment, so record it for
         // the scope-pop restore.
         if state.var_is_local(arg) || state.variables.contains_key(arg) {
-            state.record_env_write(arg, state.var_is_local(arg));
+            state.record_env_write(arg, state.var_is_local(arg), None);
         }
         state.variables.remove(arg);
         for scope in &mut state.scopes {

@@ -96,30 +96,73 @@ fn save_process_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
 fn restore_scope_env(
     scope: &std::collections::HashMap<String, Variable>,
     saved_env: &[(std::ffi::OsString, std::ffi::OsString)],
-    local_writes: &[(String, bool)],
+    local_writes: &[(String, bool, Option<std::ffi::OsString>)],
 ) {
-    for (name, from_local) in local_writes {
-        // Only restore entries a local variable of this scope actually wrote.
-        // An untouched local never touched the environment, and restoring its
-        // pre-call entry would overwrite a later persistent global export
-        // (Windows folds `path`/`Path` into one entry), so a non-local write
-        // to the same name after the local write suppresses the restore.
-        if !*from_local || !scope.contains_key(name.as_str()) {
+    // Coalesce the write log per environment name (Windows folds casing) into
+    // a constant-size summary per name: whether a local wrote it (with the
+    // exact casings used, for the scope check) and the last persistent
+    // non-local write. Restoration never scans the log per entry.
+    struct NameWrites {
+        local_names: std::collections::HashSet<String>,
+        last_nonlocal: Option<(String, Option<std::ffi::OsString>)>,
+    }
+    let mut groups: Vec<(String, NameWrites)> = Vec::new();
+    let mut index_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (name, from_local, value) in local_writes {
+        #[cfg(windows)]
+        let fold = name.to_ascii_lowercase();
+        #[cfg(not(windows))]
+        let fold = name.clone();
+        let group_index = match index_of.get(&fold) {
+            Some(&existing) => existing,
+            None => {
+                groups.push((
+                    name.clone(),
+                    NameWrites {
+                        local_names: std::collections::HashSet::new(),
+                        last_nonlocal: None,
+                    },
+                ));
+                let fresh = groups.len() - 1;
+                index_of.insert(fold, fresh);
+                fresh
+            }
+        };
+        let group = &mut groups[group_index].1;
+        if *from_local {
+            group.local_names.insert(name.clone());
+        } else {
+            group.last_nonlocal = Some((name.clone(), value.clone()));
+        }
+    }
+    for (leader, summary) in &groups {
+        // Restore only names a local variable of this scope wrote; untouched
+        // locals (and non-local-only writes) leave the environment alone so a
+        // persistent global export is never overwritten.
+        if !summary
+            .local_names
+            .iter()
+            .any(|name| scope.contains_key(name.as_str()))
+        {
             continue;
         }
-        let suppressed = local_writes.iter().any(|(other, other_local)| {
-            !*other_local
-                && env_name_matches(std::ffi::OsStr::new(other), std::ffi::OsStr::new(name))
-        });
-        if suppressed {
+        // A persistent non-local write wins: reapply the last one so later
+        // local writes cannot leak their value into the environment.
+        if let Some((name, value)) = &summary.last_nonlocal {
+            match value {
+                Some(value) => unsafe {
+                    std::env::set_var(name, value);
+                },
+                None => unsafe {
+                    std::env::remove_var(name);
+                },
+            }
             continue;
         }
-        let key = std::ffi::OsString::from(name.as_str());
-        // Windows matches environment names case-insensitively, so a local
-        // `path` shadows the pre-existing `Path`: look the saved entry up
-        // with those semantics and restore the saved key and value instead of
-        // taking the removal branch for a differently-cased match, which
-        // would delete the pre-existing entry.
+        // Only local writes: undo them to the pre-call entry, matching saved
+        // names case-insensitively and restoring the saved key and value for
+        // a differently-cased match.
+        let key = std::ffi::OsString::from(leader.as_str());
         match saved_env.iter().find(|(k, _)| env_name_matches(k, &key)) {
             Some((saved_key, value)) => unsafe {
                 std::env::set_var(saved_key, value);
@@ -910,10 +953,11 @@ fn execute_simple(
             var.exported = exported;
             state.set_var(key, var);
             if exported {
+                let written = std::ffi::OsString::from(expanded_val.as_str());
                 unsafe {
                     std::env::set_var(key, &expanded_val);
                 }
-                state.record_env_write(key, state.var_is_local(key));
+                state.record_env_write(key, state.var_is_local(key), Some(written));
             }
         }
         // Handle residuals like redirects (e.g., VAR=val > file): a shell
@@ -1708,10 +1752,11 @@ fn execute_node(
                 // global value. NUL bytes cannot be stored in the environment
                 // at all.
                 if exported && !item.contains('\0') {
+                    let written = std::ffi::OsString::from(item.as_str());
                     unsafe {
                         std::env::set_var(var, &item);
                     }
-                    state.record_env_write(var, state.var_is_local(var));
+                    state.record_env_write(var, state.var_is_local(var), Some(written));
                 }
                 let (res, code) = execute_list(body.clone(), state);
                 match res {

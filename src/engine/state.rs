@@ -169,12 +169,12 @@ pub struct ShellState {
     pub variables: HashMap<String, Variable>,
     /// Local variable scopes.
     pub scopes: Vec<HashMap<String, Variable>>,
-    /// Environment writes made during active function calls, one
-    /// chronological `(name, from_local)` list per scope (innermost last).
-    /// Popping a scope restores only entries a local variable wrote, and a
-    /// later non-local write to the same name suppresses that restore so a
-    /// persistent global export is not overwritten.
-    pub local_env_writes: Vec<Vec<(String, bool)>>,
+    /// Environment writes made during active function calls, one chronological
+    /// `(name, from_local, value)` list per scope (innermost last). Popping a
+    /// scope restores entries a local variable wrote, coalesced per
+    /// environment name, and reapplies the last persistent non-local value
+    /// when later local writes exist.
+    pub local_env_writes: Vec<Vec<(String, bool, Option<std::ffi::OsString>)>>,
     /// Defined shell functions.
     pub functions: HashMap<String, Vec<crate::parser::CommandEntry>>,
     /// Positional arguments ($1, $2, etc.). First element is $1.
@@ -314,9 +314,9 @@ impl ShellState {
     /// the same name suppresses the restore so a persistent global export is
     /// not overwritten. Callers that sync the environment before inserting the
     /// variable into its scope (`declare`/`env.local`) pass `local` directly.
-    pub fn record_env_write(&mut self, name: &str, local: bool) {
+    pub fn record_env_write(&mut self, name: &str, local: bool, value: Option<std::ffi::OsString>) {
         if let Some(top) = self.local_env_writes.last_mut() {
-            top.push((name.to_string(), local));
+            top.push((name.to_string(), local, value));
         }
     }
 

@@ -148,10 +148,11 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
         // restores the saved environment entries, so the read value cannot
         // leak out of the call.
         if exported && !val.contains('\0') {
+            let written = std::ffi::OsString::from(val);
             unsafe {
                 std::env::set_var(var_name, val);
             }
-            state.record_env_write(var_name, state.var_is_local(var_name));
+            state.record_env_write(var_name, state.var_is_local(var_name), Some(written));
         }
     }
 

@@ -65,10 +65,11 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             var.value = crate::engine::state::VarValue::String(value.to_string());
             var.exported = true;
             state.set_var(name, var);
+            let written = std::ffi::OsString::from(value);
             unsafe {
                 std::env::set_var(name, value);
             }
-            state.record_env_write(name, state.var_is_local(name));
+            state.record_env_write(name, state.var_is_local(name), Some(written));
         } else {
             if !is_valid_name(arg) {
                 eprintln!("cerf: export: '{}': not a valid identifier", arg);
@@ -81,10 +82,11 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
                 Some(var) => {
                     var.exported = true;
                     let value = var.value.as_string();
+                    let written = std::ffi::OsString::from(value.as_str());
                     unsafe {
-                        std::env::set_var(arg, value);
+                        std::env::set_var(arg, value.clone());
                     }
-                    state.record_env_write(arg, state.var_is_local(arg));
+                    state.record_env_write(arg, state.var_is_local(arg), Some(written));
                 }
                 None => {
                     // Bash allows `export FOO` before assigning FOO. Keep an
