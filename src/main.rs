@@ -1,3 +1,6 @@
+#[macro_use]
+mod shellio;
+
 mod builtins;
 mod engine;
 mod parser;
@@ -8,6 +11,7 @@ use engine::ShellState;
 use rustyline::error::ReadlineError;
 use rustyline::{Editor, history::DefaultHistory};
 use std::env;
+use std::io::Write;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicUsize;
 
@@ -79,8 +83,8 @@ fn main() -> ExitCode {
     let cli = match parse_cli(&args) {
         Ok(cli) => cli,
         Err(error) => {
-            eprintln!("cerf: {}", error);
-            eprintln!("Usage: cerf [-c SCRIPT [args...]] [--version]");
+            errln!("cerf: {}", error);
+            errln!("Usage: cerf [-c SCRIPT [args...]] [--version]");
             return ExitCode::from(2);
         }
     };
@@ -100,8 +104,18 @@ fn main() -> ExitCode {
             return ExitCode::from(status as u8);
         }
         Cli::Version => {
-            println!("v{}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            match writeln!(out, "v{}", env!("CARGO_PKG_VERSION")) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(error) => {
+                    if error.kind() == std::io::ErrorKind::BrokenPipe {
+                        return ExitCode::SUCCESS;
+                    }
+                    errln!("cerf: write error: {}", error);
+                    return ExitCode::from(1);
+                }
+            }
         }
         Cli::Script { script, positional } => {
             // Without this, SIGTTOU keeps its default action and the child's
@@ -153,7 +167,7 @@ fn main() -> ExitCode {
     let mut rl = match Editor::<(), DefaultHistory>::with_config(config) {
         Ok(editor) => editor,
         Err(error) => {
-            eprintln!("cerf: {}", error);
+            errln!("cerf: {}", error);
             return ExitCode::FAILURE;
         }
     };
@@ -241,11 +255,11 @@ fn main() -> ExitCode {
                     let (_, code) = execute_interactive(&input, &mut prompts, &mut state);
                     shell_status = code as u8;
                 }
-                println!("exit");
+                noteln!("exit");
                 break;
             }
             Err(err) => {
-                eprintln!("Error: {:?}", err);
+                errln!("Error: {:?}", err);
                 break;
             }
         }
@@ -284,7 +298,7 @@ fn execute_interactive(
 
 fn run_internal_builtin(name: &str, args: &[String]) -> i32 {
     let Some(command) = builtins::registry::find_command(name) else {
-        eprintln!("cerf: {}: not a shell builtin", name);
+        errln!("cerf: {}: not a shell builtin", name);
         return 127;
     };
     let mut state = ShellState::new();
@@ -388,13 +402,13 @@ fn apply_internal_snapshot(state: &mut ShellState) -> bool {
                     var.exported = true;
                 }
             } else {
-                eprintln!(
+                errln!(
                     "cerf: warning: ignoring state snapshot not created by cerf: {}",
                     path.display()
                 );
             }
         }
-        Err(error) => eprintln!("cerf: warning: could not read state snapshot: {}", error),
+        Err(error) => errln!("cerf: warning: could not read state snapshot: {}", error),
     }
     if applied {
         let _ = std::fs::remove_file(&path);
