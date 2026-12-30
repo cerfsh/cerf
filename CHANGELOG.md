@@ -54,6 +54,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   them into the process environment again. Popping the function scope
   restores the saved environment entries, so the values still cannot leak out
   of the call.
+- On Windows, the function-scope environment restore matches saved entries
+  case-insensitively and restores the saved key and value, so a function
+  containing `local path` no longer deletes the pre-existing `Path` entry.
+- A NUL-valued exported local keeps the inherited mapping for children
+  launched inside the call instead of exposing the global export, while NUL
+  environment values are still rejected.
 
 ## [0.6.0] - 2026-12-19
 

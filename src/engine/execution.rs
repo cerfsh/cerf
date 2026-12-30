@@ -97,15 +97,30 @@ fn restore_scope_env(
 ) {
     for name in scope.keys() {
         let key = std::ffi::OsString::from(name.as_str());
-        match saved_env.iter().find(|(k, _)| k == &key) {
-            Some((_, value)) => unsafe {
-                std::env::set_var(&key, value);
+        // Windows matches environment names case-insensitively, so a local
+        // `path` shadows the pre-existing `Path`: look the saved entry up
+        // with those semantics and restore the saved key and value instead of
+        // taking the removal branch for a differently-cased match, which
+        // would delete the pre-existing entry.
+        match saved_env.iter().find(|(k, _)| env_name_matches(k, &key)) {
+            Some((saved_key, value)) => unsafe {
+                std::env::set_var(saved_key, value);
             },
             None => unsafe {
                 std::env::remove_var(&key);
             },
         }
     }
+}
+
+#[cfg(windows)]
+fn env_name_matches(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+#[cfg(not(windows))]
+fn env_name_matches(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    a == b
 }
 
 fn internal_command(name: &str, args: &[String], private_pipe: bool) -> Command {
@@ -145,6 +160,21 @@ fn apply_exported_env(command: &mut Command, state: &ShellState) {
                 let value = variable.value.as_string();
                 if !value.contains('\0') {
                     command.env(name, value);
+                } else {
+                    // A NUL byte cannot travel through the environment, so
+                    // this value was never synced. Keep the inherited mapping
+                    // (the last value synced before the NUL) instead of
+                    // letting the global export win for the shadowed name;
+                    // with no inherited mapping the shadowed name stays out
+                    // of the child environment entirely.
+                    match std::env::var_os(name) {
+                        Some(inherited) => {
+                            command.env(name, inherited);
+                        }
+                        None => {
+                            command.env_remove(name);
+                        }
+                    }
                 }
             }
         }
