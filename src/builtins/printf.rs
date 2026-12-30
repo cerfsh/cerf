@@ -13,7 +13,7 @@ pub const COMMAND_INFO_PRINTF: CommandInfo = CommandInfo {
 
 /// One piece of an already-parsed format string.
 enum Piece {
-    Text(String),
+    Text(Vec<u8>),
     Spec(FormatSpec),
     Stop,
 }
@@ -31,10 +31,19 @@ pub fn printf_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResu
         return (ExecutionResult::KeepRunning, 1);
     }
 
-    let pieces = parse_format(&args[0]);
-    let values = &args[1..];
+    let out = render_bytes(&args[0], &args[1..]);
+    let mut stdout = io::stdout().lock();
+    if let Err(error) = stdout.write_all(&out).and_then(|()| stdout.flush()) {
+        eprintln!("cerf: printf: write error: {}", error);
+        return (ExecutionResult::KeepRunning, 1);
+    }
+    (ExecutionResult::KeepRunning, 0)
+}
+
+fn render_bytes(format: &str, values: &[String]) -> Vec<u8> {
+    let pieces = parse_format(format);
     let mut arg_index = 0;
-    let mut out = String::new();
+    let mut out = Vec::new();
 
     loop {
         let start_index = arg_index;
@@ -42,7 +51,7 @@ pub fn printf_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResu
 
         for piece in &pieces {
             match piece {
-                Piece::Text(text) => out.push_str(text),
+                Piece::Text(text) => out.extend_from_slice(text),
                 Piece::Stop => {
                     stopped = true;
                     break;
@@ -50,7 +59,7 @@ pub fn printf_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResu
                 Piece::Spec(spec) => {
                     let value = values.get(arg_index).map(String::as_str).unwrap_or("");
                     let (rendered, stop) = format_value(spec, value);
-                    out.push_str(&rendered);
+                    out.extend_from_slice(&rendered);
                     arg_index += 1;
                     if stop {
                         stopped = true;
@@ -67,44 +76,35 @@ pub fn printf_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResu
         }
     }
 
-    let mut stdout = io::stdout().lock();
-    if let Err(error) = stdout
-        .write_all(out.as_bytes())
-        .and_then(|()| stdout.flush())
-    {
-        eprintln!("cerf: printf: write error: {}", error);
-        return (ExecutionResult::KeepRunning, 1);
-    }
-    (ExecutionResult::KeepRunning, 0)
+    out
 }
 
 /// Parse escapes and `%` conversions out of the format string once.
 fn parse_format(format: &str) -> Vec<Piece> {
     let mut pieces = Vec::new();
-    let mut text = String::new();
+    let mut text = Vec::new();
     let mut chars = format.chars().peekable();
 
     while let Some(ch) = chars.next() {
         match ch {
             '\\' => match parse_escape(&mut chars) {
-                Escape::Char(escaped) => text.push(escaped),
-                Escape::Text(escaped) => text.push_str(&escaped),
+                Escape::Byte(byte) => text.push(byte),
+                Escape::Text(escaped) => text.extend_from_slice(escaped.as_bytes()),
                 Escape::Stop => {
                     push_text(&mut pieces, &mut text);
                     pieces.push(Piece::Stop);
                     return pieces;
                 }
-                Escape::None => text.push('\\'),
             },
             '%' => match parse_spec(&mut chars) {
                 Some(Ok(spec)) => {
                     push_text(&mut pieces, &mut text);
                     pieces.push(Piece::Spec(spec));
                 }
-                Some(Err(literal)) => text.push_str(&literal),
-                None => text.push('%'),
+                Some(Err(literal)) => text.extend_from_slice(literal.as_bytes()),
+                None => text.push(b'%'),
             },
-            other => text.push(other),
+            other => text.extend_from_slice(other.encode_utf8(&mut [0; 4]).as_bytes()),
         }
     }
 
@@ -112,7 +112,7 @@ fn parse_format(format: &str) -> Vec<Piece> {
     pieces
 }
 
-fn push_text(pieces: &mut Vec<Piece>, text: &mut String) {
+fn push_text(pieces: &mut Vec<Piece>, text: &mut Vec<u8>) {
     if !text.is_empty() {
         pieces.push(Piece::Text(std::mem::take(text)));
     }
@@ -198,32 +198,31 @@ fn parse_spec(chars: &mut Peekable<Chars<'_>>) -> Option<Result<FormatSpec, Stri
 }
 
 enum Escape {
-    Char(char),
+    Byte(u8),
     Text(String),
     Stop,
-    None,
 }
 
 /// Parse a backslash escape, with `chars` positioned after the backslash.
 fn parse_escape(chars: &mut Peekable<Chars<'_>>) -> Escape {
     let Some(ch) = chars.next() else {
-        return Escape::None;
+        return Escape::Byte(b'\\');
     };
 
     match ch {
-        'a' => Escape::Char('\x07'),
-        'b' => Escape::Char('\x08'),
-        'e' => Escape::Char('\x1b'),
-        'f' => Escape::Char('\x0c'),
-        'n' => Escape::Char('\n'),
-        'r' => Escape::Char('\r'),
-        't' => Escape::Char('\t'),
-        'v' => Escape::Char('\x0b'),
-        '\\' => Escape::Char('\\'),
-        '"' => Escape::Char('"'),
-        '\'' => Escape::Char('\''),
+        'a' => Escape::Byte(b'\x07'),
+        'b' => Escape::Byte(b'\x08'),
+        'e' => Escape::Byte(b'\x1b'),
+        'f' => Escape::Byte(b'\x0c'),
+        'n' => Escape::Byte(b'\n'),
+        'r' => Escape::Byte(b'\r'),
+        't' => Escape::Byte(b'\t'),
+        'v' => Escape::Byte(b'\x0b'),
+        '\\' => Escape::Byte(b'\\'),
+        '"' => Escape::Byte(b'"'),
+        '\'' => Escape::Byte(b'\''),
         'c' => Escape::Stop,
-        '0' => Escape::Char(char::from_u32(parse_octal(chars, 3)).unwrap_or('\0')),
+        '0' => Escape::Byte(parse_octal(chars, 3) as u8),
         '1'..='7' => {
             let mut value = ch.to_digit(8).unwrap_or(0);
             for _ in 0..2 {
@@ -236,7 +235,7 @@ fn parse_escape(chars: &mut Peekable<Chars<'_>>) -> Escape {
                 chars.next();
                 value = value * 8 + digit;
             }
-            Escape::Char(char::from_u32(value).unwrap_or('\0'))
+            Escape::Byte(value as u8)
         }
         'x' => {
             let mut value = 0u32;
@@ -255,7 +254,7 @@ fn parse_escape(chars: &mut Peekable<Chars<'_>>) -> Escape {
             if digits == 0 {
                 Escape::Text("\\x".to_string())
             } else {
-                Escape::Char(char::from_u32(value).unwrap_or('\0'))
+                Escape::Byte(value as u8)
             }
         }
         other => Escape::Text(format!("\\{other}")),
@@ -279,15 +278,10 @@ fn parse_octal(chars: &mut Peekable<Chars<'_>>, max_digits: usize) -> u32 {
     value
 }
 
-fn format_value(spec: &FormatSpec, argument: &str) -> (String, bool) {
-    let mut stop = false;
+fn format_value(spec: &FormatSpec, argument: &str) -> (Vec<u8>, bool) {
     let body = match spec.conversion {
         's' => truncate_chars(argument, spec.precision),
-        'b' => {
-            let (expanded, escape_stopped) = expand_escapes(argument);
-            stop = escape_stopped;
-            truncate_chars(&expanded, spec.precision)
-        }
+        'b' => return expand_escapes(argument, spec),
         'c' => argument
             .chars()
             .next()
@@ -329,7 +323,11 @@ fn format_value(spec: &FormatSpec, argument: &str) -> (String, bool) {
     if numeric {
         body = apply_sign(body, &spec.flags);
     }
-    (apply_width(&body, spec), stop)
+    if spec.width.is_none() {
+        return (body.into_bytes(), false);
+    }
+    let length = body.chars().count();
+    (apply_width(body.into_bytes(), length, spec), false)
 }
 
 fn truncate_chars(value: &str, precision: Option<usize>) -> String {
@@ -424,61 +422,62 @@ fn apply_sign(body: String, flags: &str) -> String {
     }
 }
 
-fn apply_width(body: &str, spec: &FormatSpec) -> String {
+fn apply_width(mut body: Vec<u8>, length: usize, spec: &FormatSpec) -> Vec<u8> {
     let Some(width) = spec.width else {
-        return body.to_string();
+        return body;
     };
-    let length = body.chars().count();
     if length >= width {
-        return body.to_string();
+        return body;
     }
     let padding = width - length;
     if spec.flags.contains('-') {
-        let mut value = body.to_string();
-        value.extend(std::iter::repeat_n(' ', padding));
-        return value;
-    }
-    if spec.flags.contains('0') {
+        body.extend(std::iter::repeat_n(b' ', padding));
+    } else if spec.flags.contains('0') {
         // Keep the sign (or 0x prefix) before the zero padding.
-        let (prefix, rest) = if let Some(rest) = body.strip_prefix('-') {
-            ("-", rest)
-        } else if let Some(rest) = body.strip_prefix('+') {
-            ("+", rest)
-        } else if let Some(rest) = body.strip_prefix("0x") {
-            ("0x", rest)
-        } else if let Some(rest) = body.strip_prefix("0X") {
-            ("0X", rest)
-        } else {
-            ("", body)
+        let prefix = match body.as_slice() {
+            [b'-' | b'+', ..] => 1,
+            [b'0', b'x' | b'X', ..] => 2,
+            _ => 0,
         };
-        let mut value = String::with_capacity(width);
-        value.push_str(prefix);
-        value.extend(std::iter::repeat_n('0', padding));
-        value.push_str(rest);
-        return value;
+        body.splice(prefix..prefix, std::iter::repeat_n(b'0', padding));
+    } else {
+        body.splice(..0, std::iter::repeat_n(b' ', padding));
     }
-    let mut value = String::with_capacity(width);
-    value.extend(std::iter::repeat_n(' ', padding));
-    value.push_str(body);
-    value
+    body
 }
 
-fn expand_escapes(input: &str) -> (String, bool) {
-    let mut out = String::new();
+fn expand_escapes(input: &str, spec: &FormatSpec) -> (Vec<u8>, bool) {
+    let mut out = Vec::new();
+    let mut length = 0;
+    let mut stopped = false;
+    // Each literal character or escaped byte counts once for precision and width.
+    // Continue scanning after reaching precision because \c stops the entire format.
+    let mut append = |bytes: &[u8]| {
+        if length < spec.precision.unwrap_or(usize::MAX) {
+            out.extend_from_slice(bytes);
+            length += 1;
+        }
+    };
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch != '\\' {
-            out.push(ch);
+            append(ch.encode_utf8(&mut [0; 4]).as_bytes());
             continue;
         }
         match parse_escape(&mut chars) {
-            Escape::Char(escaped) => out.push(escaped),
-            Escape::Text(text) => out.push_str(&text),
-            Escape::Stop => return (out, true),
-            Escape::None => out.push('\\'),
+            Escape::Byte(byte) => append(&[byte]),
+            Escape::Text(text) => {
+                for ch in text.chars() {
+                    append(ch.encode_utf8(&mut [0; 4]).as_bytes());
+                }
+            }
+            Escape::Stop => {
+                stopped = true;
+                break;
+            }
         }
     }
-    (out, false)
+    (apply_width(out, length, spec), stopped)
 }
 
 #[cfg(test)]
@@ -487,36 +486,7 @@ mod tests {
 
     fn render(format: &str, args: &[&str]) -> String {
         let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-        let pieces = parse_format(format);
-        let mut arg_index = 0;
-        let mut out = String::new();
-        loop {
-            let start = arg_index;
-            let mut stopped = false;
-            for piece in &pieces {
-                match piece {
-                    Piece::Text(text) => out.push_str(text),
-                    Piece::Stop => {
-                        stopped = true;
-                        break;
-                    }
-                    Piece::Spec(spec) => {
-                        let value = args.get(arg_index).map(String::as_str).unwrap_or("");
-                        let (text, stop) = format_value(spec, value);
-                        out.push_str(&text);
-                        arg_index += 1;
-                        if stop {
-                            stopped = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if stopped || arg_index >= args.len() || arg_index == start {
-                break;
-            }
-        }
-        out
+        String::from_utf8(render_bytes(format, &args)).expect("UTF-8 output")
     }
 
     #[test]
@@ -529,7 +499,18 @@ mod tests {
     fn expands_b_and_handles_c() {
         assert_eq!(render("%b\n", &["a\\tb"]), "a\tb\n");
         assert_eq!(render("%b", &["before\\cafter"]), "before");
+        assert_eq!(render("%.1b!", &[r"ab\c"]), "a");
         assert_eq!(render("%c", &["hello"]), "h");
+    }
+
+    #[test]
+    fn numeric_escapes_cover_every_byte() {
+        for byte in 0..=u8::MAX {
+            for escape in [format!(r"\x{byte:02x}"), format!(r"\{byte:03o}")] {
+                assert_eq!(render_bytes(&escape, &[]), [byte]);
+                assert_eq!(render_bytes("%b", &[escape]), [byte]);
+            }
+        }
     }
 
     #[test]
