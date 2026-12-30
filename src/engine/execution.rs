@@ -937,6 +937,12 @@ fn execute_simple(
     if cmd.name.is_none() {
         // Just assignments
         state.last_substitution_status = None;
+        for (key, _val) in &cmd.assignments {
+            if !crate::engine::state::is_valid_name(key) {
+                eprintln!("cerf: '{}': not a valid identifier", key);
+                return (ExecutionResult::KeepRunning, 1);
+            }
+        }
         for (key, val) in &cmd.assignments {
             let expanded_val = expand_arg(val, state);
             if state.get_var(key).is_some_and(|var| var.readonly) {
