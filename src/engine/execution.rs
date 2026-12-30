@@ -74,6 +74,116 @@ fn restore_scoped_assignments(state: &mut ShellState, saved: Vec<SavedAssignment
     }
 }
 
+/// Snapshot of the process environment taken before a function scope is
+/// pushed.
+///
+/// Exported function-local variables are synced into the process environment
+/// during the call so children launched inside see them; this snapshot lets
+/// [`restore_scope_env`] put every touched entry back when the scope pops, so
+/// nothing leaks out of the function.
+fn save_process_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    std::env::vars_os().collect()
+}
+
+/// Restore the process environment entries that a popped function scope's
+/// local variables wrote during the call, to their values from before it.
+///
+/// Only names recorded in `local_writes` are restored: a local that never
+/// wrote the environment must not overwrite a later persistent global export
+/// (Windows folds `path`/`Path` into one entry). For a written name, an entry
+/// absent before the call is removed and a present one gets its old value
+/// back even when the call unset or overwrote it.
+fn restore_scope_env(
+    scope: &std::collections::HashMap<String, Variable>,
+    saved_env: &[(std::ffi::OsString, std::ffi::OsString)],
+    local_writes: &[(String, bool, Option<std::ffi::OsString>)],
+) {
+    // Coalesce the write log per environment name (Windows folds casing) into
+    // a constant-size summary per name: whether a local wrote it (with the
+    // exact casings used, for the scope check) and the last persistent
+    // non-local write. Restoration never scans the log per entry.
+    struct NameWrites {
+        local_names: std::collections::HashSet<String>,
+        last_nonlocal: Option<(String, Option<std::ffi::OsString>)>,
+    }
+    let mut groups: Vec<(String, NameWrites)> = Vec::new();
+    let mut index_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (name, from_local, value) in local_writes {
+        #[cfg(windows)]
+        let fold = name.to_ascii_lowercase();
+        #[cfg(not(windows))]
+        let fold = name.clone();
+        let group_index = match index_of.get(&fold) {
+            Some(&existing) => existing,
+            None => {
+                groups.push((
+                    name.clone(),
+                    NameWrites {
+                        local_names: std::collections::HashSet::new(),
+                        last_nonlocal: None,
+                    },
+                ));
+                let fresh = groups.len() - 1;
+                index_of.insert(fold, fresh);
+                fresh
+            }
+        };
+        let group = &mut groups[group_index].1;
+        if *from_local {
+            group.local_names.insert(name.clone());
+        } else {
+            group.last_nonlocal = Some((name.clone(), value.clone()));
+        }
+    }
+    for (leader, summary) in &groups {
+        // Restore only names a local variable of this scope wrote; untouched
+        // locals (and non-local-only writes) leave the environment alone so a
+        // persistent global export is never overwritten.
+        if !summary
+            .local_names
+            .iter()
+            .any(|name| scope.contains_key(name.as_str()))
+        {
+            continue;
+        }
+        // A persistent non-local write wins: reapply the last one so later
+        // local writes cannot leak their value into the environment.
+        if let Some((name, value)) = &summary.last_nonlocal {
+            match value {
+                Some(value) => unsafe {
+                    std::env::set_var(name, value);
+                },
+                None => unsafe {
+                    std::env::remove_var(name);
+                },
+            }
+            continue;
+        }
+        // Only local writes: undo them to the pre-call entry, matching saved
+        // names case-insensitively and restoring the saved key and value for
+        // a differently-cased match.
+        let key = std::ffi::OsString::from(leader.as_str());
+        match saved_env.iter().find(|(k, _)| env_name_matches(k, &key)) {
+            Some((saved_key, value)) => unsafe {
+                std::env::set_var(saved_key, value);
+            },
+            None => unsafe {
+                std::env::remove_var(&key);
+            },
+        }
+    }
+}
+
+#[cfg(windows)]
+fn env_name_matches(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+#[cfg(not(windows))]
+fn env_name_matches(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    a == b
+}
+
 fn internal_command(name: &str, args: &[String], private_pipe: bool) -> Command {
     let executable = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("cerf"));
     let mut command = Command::new(executable);
@@ -92,7 +202,42 @@ fn internal_command(name: &str, args: &[String], private_pipe: bool) -> Command 
 fn apply_exported_env(command: &mut Command, state: &ShellState) {
     for (name, variable) in &state.variables {
         if variable.exported {
-            command.env(name, variable.value.as_string());
+            let value = variable.value.as_string();
+            // A NUL byte cannot travel through the environment; spawning
+            // with it fails outright, so leave the inherited value in place.
+            if !value.contains('\0') {
+                command.env(name, value);
+            }
+        }
+    }
+    // Function-local exported variables shadow the global table for children
+    // launched inside the call, so overlay them innermost scope last: a later
+    // `env` call replaces an earlier mapping for the same name. Unexported
+    // locals never reach children, matching an unexported shadow of an
+    // exported global.
+    for scope in &state.scopes {
+        for (name, variable) in scope {
+            if variable.exported {
+                let value = variable.value.as_string();
+                if !value.contains('\0') {
+                    command.env(name, value);
+                } else {
+                    // A NUL byte cannot travel through the environment, so
+                    // this value was never synced. Keep the inherited mapping
+                    // (the last value synced before the NUL) instead of
+                    // letting the global export win for the shadowed name;
+                    // with no inherited mapping the shadowed name stays out
+                    // of the child environment entirely.
+                    match std::env::var_os(name) {
+                        Some(inherited) => {
+                            command.env(name, inherited);
+                        }
+                        None => {
+                            command.env_remove(name);
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -800,13 +945,19 @@ fn execute_simple(
             }
             // Exported variables stay in sync with the process environment;
             // merely being present there is not enough (unexported variables
-            // inherited by the shell must not be overwritten).
+            // inherited by the shell must not be overwritten). A plain
+            // assignment keeps the export attribute, or the environment
+            // stops updating on the next assignment.
             let exported = state.get_var(key).is_some_and(|var| var.exported);
-            state.set_var(key, Variable::new_string(expanded_val.clone()));
+            let mut var = Variable::new_string(expanded_val.clone());
+            var.exported = exported;
+            state.set_var(key, var);
             if exported {
+                let written = std::ffi::OsString::from(expanded_val.as_str());
                 unsafe {
                     std::env::set_var(key, &expanded_val);
                 }
+                state.record_env_write(key, state.var_is_local(key), Some(written));
             }
         }
         // Handle residuals like redirects (e.g., VAR=val > file): a shell
@@ -889,6 +1040,14 @@ fn execute_simple(
 
         // In-process builtins run with their prefix assignments applied to
         // both shell state and the environment, then everything is restored.
+        // Writes made through a restored prefix name roll back with the
+        // prefix; writes to other names are persistent builtin writes and
+        // must survive, so without prefix assignments nothing rolls back.
+        let log_mark = if assignments.is_empty() {
+            None
+        } else {
+            state.local_env_writes.last().map(|top| top.len())
+        };
         let saved = match apply_scoped_assignments(state, &assignments) {
             Ok(saved) => saved,
             Err(error) => {
@@ -898,6 +1057,39 @@ fn execute_simple(
         };
         let result = (cmd_info.run)(&args, state);
         restore_scoped_assignments(state, saved);
+        if let Some(mark) = log_mark
+            && let Some(top) = state.local_env_writes.last_mut()
+        {
+            let mark = mark.min(top.len());
+            let suffix = top.split_off(mark);
+            let prefix_names: std::collections::HashSet<String> = assignments
+                .iter()
+                .map(|(prefix, _)| {
+                    #[cfg(windows)]
+                    {
+                        prefix.to_ascii_lowercase()
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        prefix.clone()
+                    }
+                })
+                .collect();
+            let kept: Vec<(String, bool, Option<std::ffi::OsString>)> = suffix
+                .into_iter()
+                .filter(|(name, _, _)| {
+                    #[cfg(windows)]
+                    {
+                        !prefix_names.contains(&name.to_ascii_lowercase())
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        !prefix_names.contains(name.as_str())
+                    }
+                })
+                .collect();
+            top.extend(kept);
+        }
         result
     } else {
         let resolved = find_executable(&name).unwrap_or_else(|| expand_home(&name));
@@ -1577,7 +1769,36 @@ fn execute_node(
             let expanded_items = expand_globs(&expanded_items_vars);
             let mut final_code = 0;
             for item in expanded_items {
-                state.set_var(var, Variable::new_string(item.clone()));
+                // A readonly variable may not be reassigned by the loop,
+                // matching every other assignment path. The failure carries
+                // the pipeline's negation like every other failing command,
+                // so `! for R in a { }` exits 0 instead of the raw status 1.
+                if state.get_var(var).is_some_and(|v| v.readonly) {
+                    eprintln!("cerf: {}: readonly variable", var);
+                    let code = if pipeline.negated { 0 } else { 1 };
+                    return (ExecutionResult::KeepRunning, code);
+                }
+                // A loop variable keeps the export attribute of the variable
+                // it replaces, so exported variables stay in sync with the
+                // process environment on every iteration.
+                let exported = state.get_var(var).is_some_and(|v| v.exported);
+                let mut item_var = Variable::new_string(item.clone());
+                item_var.exported = exported;
+                state.set_var(var, item_var);
+                // Exported loop variables stay in sync with the process
+                // environment on every iteration, function-local ones
+                // included: popping the function scope restores the saved
+                // environment entries, so syncing cannot leak the last item
+                // out of the call while the shell variable keeps its old
+                // global value. NUL bytes cannot be stored in the environment
+                // at all.
+                if exported && !item.contains('\0') {
+                    let written = std::ffi::OsString::from(item.as_str());
+                    unsafe {
+                        std::env::set_var(var, &item);
+                    }
+                    state.record_env_write(var, state.var_is_local(var), Some(written));
+                }
                 let (res, code) = execute_list(body.clone(), state);
                 match res {
                     ExecutionResult::Exit => return (res, code),
@@ -1673,9 +1894,16 @@ fn execute_node(
 
                 let saved_positional = state.positional_args.clone();
                 state.set_positional_parameters(&args);
+                let saved_env = save_process_env();
+                state.local_env_writes.push(Vec::new());
                 state.scopes.push(std::collections::HashMap::new());
                 let (res, code) = execute_list(func_body, state);
-                state.scopes.pop();
+                let popped_scope = state.scopes.pop().unwrap_or_default();
+                let local_writes = state.local_env_writes.pop().unwrap_or_default();
+                if let Some(parent_writes) = state.local_env_writes.last_mut() {
+                    parent_writes.extend(local_writes.iter().cloned());
+                }
+                restore_scope_env(&popped_scope, &saved_env, &local_writes);
                 state.set_positional_parameters(&saved_positional);
                 restore_scoped_assignments(state, saved_assignments);
 

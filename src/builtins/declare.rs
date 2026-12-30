@@ -113,9 +113,15 @@ pub fn run(args: &[String], state: &mut ShellState, local_scope: bool) -> i32 {
         }
 
         if var.exported {
+            let value = var.value.as_string();
             unsafe {
-                std::env::set_var(name, var.value.as_string());
+                std::env::set_var(name, value.clone());
             }
+            state.record_env_write(
+                name,
+                local_scope || state.var_is_local(name),
+                Some(std::ffi::OsString::from(value.as_str())),
+            );
         }
 
         if local_scope {

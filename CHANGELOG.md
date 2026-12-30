@@ -38,6 +38,41 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   codes for success (`0`), I/O failure (`1`), usage error (`2`), invalid JSON
   (`3`), and an absent or unmodifiable path (`4`).
 
+### Fixed
+
+- Plain assignments, `for` loop variables, and `io.read` now keep the export
+  attribute of the variable they replace. Exported variables stay in sync with
+  the process environment across repeated assignments; previously the attribute
+  was lost on the first reassignment and child processes froze at the stale
+  value.
+- A negated `for` loop over a readonly variable (`! for R in a { }` with
+  `declare -r R`) exits with the inverted status like every other failing
+  command instead of the raw failure status 1.
+- Exported function-local variables are visible to child processes launched
+  inside the call: `apply_exported_env` overlays them from the function
+  scopes, and loop variables, `io.read` targets, and plain assignments sync
+  them into the process environment again. Popping the function scope
+  restores the saved environment entries, so the values still cannot leak out
+  of the call.
+- On Windows, the function-scope environment restore matches saved entries
+  case-insensitively and restores the saved key and value, so a function
+  containing `local path` no longer deletes the pre-existing `Path` entry.
+- The function-scope environment restore now runs only for locals that wrote
+  the environment, and reapplies the last persistent non-local write when one
+  exists, so `local path` inside a call can no longer reset the process entry
+  after `Path=new` persisted a global export, and later local writes cannot
+  leak their value to pipeline children. The write log coalesces per
+  environment name.
+- `unset` of a variable that exists globally records a non-local removal as
+  well, so a stale earlier export cannot be reapplied after the global is
+  gone. Prefix-assignment rollback now skips builtins without prefix
+  assignments and removes only write-log entries for restored prefix names,
+  so persistent builtin writes such as `export P=new` survive to the scope
+  restore.
+- A NUL-valued exported local keeps the inherited mapping for children
+  launched inside the call instead of exposing the global export, while NUL
+  environment values are still rejected.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

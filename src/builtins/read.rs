@@ -134,14 +134,25 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
             word
         };
 
-        state.set_var(
-            var_name,
-            crate::engine::state::Variable::new_string(val.to_string()),
-        );
-        if std::env::var(var_name).is_ok() {
+        // Keep the export attribute of the variable being read, or the
+        // environment stops updating on the next plain assignment.
+        let exported = state.get_var(var_name).is_some_and(|v| v.exported);
+        let mut read_var = crate::engine::state::Variable::new_string(val.to_string());
+        read_var.exported = exported;
+        state.set_var(var_name, read_var);
+        // Sync the environment only when the variable is exported; mere
+        // presence there is not enough (`export F` before `io.read F` leaves
+        // the process environment without F, so the read value would desync).
+        // NUL bytes cannot be stored in the environment at all. A
+        // function-local variable is synced too: popping the function scope
+        // restores the saved environment entries, so the read value cannot
+        // leak out of the call.
+        if exported && !val.contains('\0') {
+            let written = std::ffi::OsString::from(val);
             unsafe {
                 std::env::set_var(var_name, val);
             }
+            state.record_env_write(var_name, state.var_is_local(var_name), Some(written));
         }
     }
 
