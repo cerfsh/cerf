@@ -1062,15 +1062,30 @@ fn execute_simple(
         {
             let mark = mark.min(top.len());
             let suffix = top.split_off(mark);
+            let prefix_names: std::collections::HashSet<String> = assignments
+                .iter()
+                .map(|(prefix, _)| {
+                    #[cfg(windows)]
+                    {
+                        prefix.to_ascii_lowercase()
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        prefix.clone()
+                    }
+                })
+                .collect();
             let kept: Vec<(String, bool, Option<std::ffi::OsString>)> = suffix
                 .into_iter()
                 .filter(|(name, _, _)| {
-                    !assignments.iter().any(|(prefix, _)| {
-                        env_name_matches(
-                            std::ffi::OsStr::new(prefix.as_str()),
-                            std::ffi::OsStr::new(name.as_str()),
-                        )
-                    })
+                    #[cfg(windows)]
+                    {
+                        !prefix_names.contains(&name.to_ascii_lowercase())
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        !prefix_names.contains(name.as_str())
+                    }
                 })
                 .collect();
             top.extend(kept);
