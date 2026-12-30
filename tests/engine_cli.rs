@@ -3755,6 +3755,69 @@ fn subshells_are_recognized_after_negation_and_pipes() {
 }
 
 #[test]
+fn a_command_may_follow_a_block_closed_by_brace_on_its_own_line() {
+    let func = cerf()
+        .args(["-c", "func hello {\n    echo \"Hello, Cerf!\"\n}\nhello\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&func.stdout), "Hello, Cerf!\n");
+    assert_eq!(func.status.code(), Some(0), "{func:?}");
+
+    let if_case = cerf()
+        .args(["-c", "if test.true {\n echo in\n}\necho after\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&if_case.stdout), "in\nafter\n");
+    assert_eq!(if_case.status.code(), Some(0), "{if_case:?}");
+
+    let for_case = cerf()
+        .args(["-c", "for x in a b {\n echo $x\n}\necho after\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&for_case.stdout), "a\nb\nafter\n");
+    assert_eq!(for_case.status.code(), Some(0), "{for_case:?}");
+
+    let while_case = cerf()
+        .args(["-c", "while test.false {\n echo x\n}\necho after\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&while_case.stdout), "after\n");
+    assert_eq!(while_case.status.code(), Some(0), "{while_case:?}");
+
+    let loop_case = cerf()
+        .args(["-c", "loop {\n break\n}\necho after\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&loop_case.stdout), "after\n");
+    assert_eq!(loop_case.status.code(), Some(0), "{loop_case:?}");
+
+    let else_next_line = cerf()
+        .args([
+            "-c",
+            "if test.false {\n echo a\n}\nelse {\n echo b\n}\necho done\n",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&else_next_line.stdout), "b\ndone\n");
+    assert_eq!(else_next_line.status.code(), Some(0), "{else_next_line:?}");
+
+    // The explicit connector on the same line keeps working.
+    let semicolon = cerf()
+        .args(["-c", "func hello {\n echo hi\n}; hello\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&semicolon.stdout), "hi\n");
+    assert_eq!(semicolon.status.code(), Some(0), "{semicolon:?}");
+
+    // Gluing a token to the closing brace without a connector stays an error.
+    let glued = cerf()
+        .args(["-c", "if test.true { echo hi } echo after"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(glued.status.code(), Some(2), "{glued:?}");
+}
+
+#[test]
 fn background_blocks_and_pipeline_functions_inherit_unexported_state() {
     let background = cerf()
         .args([
