@@ -169,6 +169,12 @@ pub struct ShellState {
     pub variables: HashMap<String, Variable>,
     /// Local variable scopes.
     pub scopes: Vec<HashMap<String, Variable>>,
+    /// Environment writes made during active function calls, one
+    /// chronological `(name, from_local)` list per scope (innermost last).
+    /// Popping a scope restores only entries a local variable wrote, and a
+    /// later non-local write to the same name suppresses that restore so a
+    /// persistent global export is not overwritten.
+    pub local_env_writes: Vec<Vec<(String, bool)>>,
     /// Defined shell functions.
     pub functions: HashMap<String, Vec<crate::parser::CommandEntry>>,
     /// Positional arguments ($1, $2, etc.). First element is $1.
@@ -217,6 +223,7 @@ impl ShellState {
             aliases: init_default_aliases(),
             variables,
             scopes: Vec::new(),
+            local_env_writes: Vec::new(),
             functions: HashMap::new(),
             positional_args: Vec::new(),
             set_options: HashSet::new(),
@@ -297,6 +304,26 @@ impl ShellState {
             }
             None => false,
         }
+    }
+
+    /// Record an environment write for `name` during the innermost active
+    /// function call.
+    ///
+    /// `local` marks a write made through a function-local variable; popping
+    /// the scope restores only those entries, and a later non-local write to
+    /// the same name suppresses the restore so a persistent global export is
+    /// not overwritten. Callers that sync the environment before inserting the
+    /// variable into its scope (`declare`/`env.local`) pass `local` directly.
+    pub fn record_env_write(&mut self, name: &str, local: bool) {
+        if let Some(top) = self.local_env_writes.last_mut() {
+            top.push((name.to_string(), local));
+        }
+    }
+
+    /// Whether `name` resolves to a variable stored in a function scope rather
+    /// than the global table.
+    pub fn var_is_local(&self, name: &str) -> bool {
+        self.scopes.iter().any(|scope| scope.contains_key(name))
     }
 
     /// Get a variable looking up through scopes.

@@ -151,6 +151,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
             unsafe {
                 std::env::set_var(var_name, val);
             }
+            state.record_env_write(var_name, state.var_is_local(var_name));
         }
     }
 

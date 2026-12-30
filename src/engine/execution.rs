@@ -85,17 +85,35 @@ fn save_process_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     std::env::vars_os().collect()
 }
 
-/// Restore the process environment entries for the variables of a popped
-/// function scope to their values from before the call.
+/// Restore the process environment entries that a popped function scope's
+/// local variables wrote during the call, to their values from before it.
 ///
-/// Names that were absent from the environment before the call are removed;
-/// names that were present get their old value back even when the call
-/// unset or overwrote them.
+/// Only names recorded in `local_writes` are restored: a local that never
+/// wrote the environment must not overwrite a later persistent global export
+/// (Windows folds `path`/`Path` into one entry). For a written name, an entry
+/// absent before the call is removed and a present one gets its old value
+/// back even when the call unset or overwrote it.
 fn restore_scope_env(
     scope: &std::collections::HashMap<String, Variable>,
     saved_env: &[(std::ffi::OsString, std::ffi::OsString)],
+    local_writes: &[(String, bool)],
 ) {
-    for name in scope.keys() {
+    for (name, from_local) in local_writes {
+        // Only restore entries a local variable of this scope actually wrote.
+        // An untouched local never touched the environment, and restoring its
+        // pre-call entry would overwrite a later persistent global export
+        // (Windows folds `path`/`Path` into one entry), so a non-local write
+        // to the same name after the local write suppresses the restore.
+        if !*from_local || !scope.contains_key(name.as_str()) {
+            continue;
+        }
+        let suppressed = local_writes.iter().any(|(other, other_local)| {
+            !*other_local
+                && env_name_matches(std::ffi::OsStr::new(other), std::ffi::OsStr::new(name))
+        });
+        if suppressed {
+            continue;
+        }
         let key = std::ffi::OsString::from(name.as_str());
         // Windows matches environment names case-insensitively, so a local
         // `path` shadows the pre-existing `Path`: look the saved entry up
@@ -895,6 +913,7 @@ fn execute_simple(
                 unsafe {
                     std::env::set_var(key, &expanded_val);
                 }
+                state.record_env_write(key, state.var_is_local(key));
             }
         }
         // Handle residuals like redirects (e.g., VAR=val > file): a shell
@@ -1692,6 +1711,7 @@ fn execute_node(
                     unsafe {
                         std::env::set_var(var, &item);
                     }
+                    state.record_env_write(var, state.var_is_local(var));
                 }
                 let (res, code) = execute_list(body.clone(), state);
                 match res {
@@ -1789,10 +1809,15 @@ fn execute_node(
                 let saved_positional = state.positional_args.clone();
                 state.set_positional_parameters(&args);
                 let saved_env = save_process_env();
+                state.local_env_writes.push(Vec::new());
                 state.scopes.push(std::collections::HashMap::new());
                 let (res, code) = execute_list(func_body, state);
                 let popped_scope = state.scopes.pop().unwrap_or_default();
-                restore_scope_env(&popped_scope, &saved_env);
+                let local_writes = state.local_env_writes.pop().unwrap_or_default();
+                if let Some(parent_writes) = state.local_env_writes.last_mut() {
+                    parent_writes.extend(local_writes.iter().cloned());
+                }
+                restore_scope_env(&popped_scope, &saved_env, &local_writes);
                 state.set_positional_parameters(&saved_positional);
                 restore_scoped_assignments(state, saved_assignments);
 

@@ -116,6 +116,7 @@ pub fn run(args: &[String], state: &mut ShellState, local_scope: bool) -> i32 {
             unsafe {
                 std::env::set_var(name, var.value.as_string());
             }
+            state.record_env_write(name, local_scope || state.var_is_local(name));
         }
 
         if local_scope {

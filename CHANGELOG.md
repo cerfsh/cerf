@@ -57,6 +57,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - On Windows, the function-scope environment restore matches saved entries
   case-insensitively and restores the saved key and value, so a function
   containing `local path` no longer deletes the pre-existing `Path` entry.
+- The function-scope environment restore now runs only for locals that wrote
+  the environment, and a non-local write to the same (Windows case-folded)
+  name suppresses it, so `local path` inside a call can no longer reset the
+  process entry after `Path=new` persisted a global export.
 - A NUL-valued exported local keeps the inherited mapping for children
   launched inside the call instead of exposing the global export, while NUL
   environment values are still rejected.

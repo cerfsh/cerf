@@ -68,6 +68,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             unsafe {
                 std::env::set_var(name, value);
             }
+            state.record_env_write(name, state.var_is_local(name));
         } else {
             if !is_valid_name(arg) {
                 eprintln!("cerf: export: '{}': not a valid identifier", arg);
@@ -83,6 +84,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
                     unsafe {
                         std::env::set_var(arg, value);
                     }
+                    state.record_env_write(arg, state.var_is_local(arg));
                 }
                 None => {
                     // Bash allows `export FOO` before assigning FOO. Keep an
