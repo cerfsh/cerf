@@ -38,9 +38,9 @@ fn set_tether(args: &[String], state: &mut ShellState, tether: bool) -> i32 {
 
     if args.is_empty() {
         if tether {
-            eprintln!("cerf: tether: usage: tether jobspec ...");
+            errln!("cerf: tether: usage: tether jobspec ...");
         } else {
-            eprintln!("cerf: untether: usage: untether jobspec ...");
+            errln!("cerf: untether: usage: untether jobspec ...");
         }
         return 1;
     }
@@ -62,23 +62,23 @@ fn set_tether(args: &[String], state: &mut ShellState, tether: bool) -> i32 {
                             std::mem::size_of_val(&limit_info) as u32,
                         );
                         if success == 0 {
-                            eprintln!("cerf: failed to set tether on job {}", id);
+                            errln!("cerf: failed to set tether on job {}", id);
                             code = 1;
                         } else if tether {
-                            println!("[{}] tethered", id);
+                            noteln!("[{}] tethered", id);
                         } else {
-                            println!("[{}] untethered", id);
+                            noteln!("[{}] untethered", id);
                         }
                     }
                 }
                 #[cfg(unix)]
                 if state.jobs.contains_key(&id) {
-                    eprintln!("cerf: tether/untether is not supported on Unix.");
+                    errln!("cerf: tether/untether is not supported on Unix.");
                     code = 1;
                 }
             }
             Err(e) => {
-                eprintln!("cerf: {}", e);
+                errln!("cerf: {}", e);
                 code = 1;
             }
         }
