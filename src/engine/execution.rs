@@ -74,6 +74,40 @@ fn restore_scoped_assignments(state: &mut ShellState, saved: Vec<SavedAssignment
     }
 }
 
+/// Snapshot of the process environment taken before a function scope is
+/// pushed.
+///
+/// Exported function-local variables are synced into the process environment
+/// during the call so children launched inside see them; this snapshot lets
+/// [`restore_scope_env`] put every touched entry back when the scope pops, so
+/// nothing leaks out of the function.
+fn save_process_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    std::env::vars_os().collect()
+}
+
+/// Restore the process environment entries for the variables of a popped
+/// function scope to their values from before the call.
+///
+/// Names that were absent from the environment before the call are removed;
+/// names that were present get their old value back even when the call
+/// unset or overwrote them.
+fn restore_scope_env(
+    scope: &std::collections::HashMap<String, Variable>,
+    saved_env: &[(std::ffi::OsString, std::ffi::OsString)],
+) {
+    for name in scope.keys() {
+        let key = std::ffi::OsString::from(name.as_str());
+        match saved_env.iter().find(|(k, _)| k == &key) {
+            Some((_, value)) => unsafe {
+                std::env::set_var(&key, value);
+            },
+            None => unsafe {
+                std::env::remove_var(&key);
+            },
+        }
+    }
+}
+
 fn internal_command(name: &str, args: &[String], private_pipe: bool) -> Command {
     let executable = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("cerf"));
     let mut command = Command::new(executable);
@@ -97,6 +131,21 @@ fn apply_exported_env(command: &mut Command, state: &ShellState) {
             // with it fails outright, so leave the inherited value in place.
             if !value.contains('\0') {
                 command.env(name, value);
+            }
+        }
+    }
+    // Function-local exported variables shadow the global table for children
+    // launched inside the call, so overlay them innermost scope last: a later
+    // `env` call replaces an earlier mapping for the same name. Unexported
+    // locals never reach children, matching an unexported shadow of an
+    // exported global.
+    for scope in &state.scopes {
+        for (name, variable) in scope {
+            if variable.exported {
+                let value = variable.value.as_string();
+                if !value.contains('\0') {
+                    command.env(name, value);
+                }
             }
         }
     }
@@ -1587,10 +1636,13 @@ fn execute_node(
             let mut final_code = 0;
             for item in expanded_items {
                 // A readonly variable may not be reassigned by the loop,
-                // matching every other assignment path.
+                // matching every other assignment path. The failure carries
+                // the pipeline's negation like every other failing command,
+                // so `! for R in a { }` exits 0 instead of the raw status 1.
                 if state.get_var(var).is_some_and(|v| v.readonly) {
                     eprintln!("cerf: {}: readonly variable", var);
-                    return (ExecutionResult::KeepRunning, 1);
+                    let code = if pipeline.negated { 0 } else { 1 };
+                    return (ExecutionResult::KeepRunning, code);
                 }
                 // A loop variable keeps the export attribute of the variable
                 // it replaces, so exported variables stay in sync with the
@@ -1599,12 +1651,14 @@ fn execute_node(
                 let mut item_var = Variable::new_string(item.clone());
                 item_var.exported = exported;
                 state.set_var(var, item_var);
-                // Skip the environment sync when the variable is stored in a
-                // function-local scope: popping the scope never restores the
-                // process environment, so the last item would leak out of the
-                // function while the shell variable keeps its old value. NUL
-                // bytes cannot be stored in the environment at all.
-                if exported && !item.contains('\0') && !state.resolves_to_local_scope(var) {
+                // Exported loop variables stay in sync with the process
+                // environment on every iteration, function-local ones
+                // included: popping the function scope restores the saved
+                // environment entries, so syncing cannot leak the last item
+                // out of the call while the shell variable keeps its old
+                // global value. NUL bytes cannot be stored in the environment
+                // at all.
+                if exported && !item.contains('\0') {
                     unsafe {
                         std::env::set_var(var, &item);
                     }
@@ -1704,9 +1758,11 @@ fn execute_node(
 
                 let saved_positional = state.positional_args.clone();
                 state.set_positional_parameters(&args);
+                let saved_env = save_process_env();
                 state.scopes.push(std::collections::HashMap::new());
                 let (res, code) = execute_list(func_body, state);
-                state.scopes.pop();
+                let popped_scope = state.scopes.pop().unwrap_or_default();
+                restore_scope_env(&popped_scope, &saved_env);
                 state.set_positional_parameters(&saved_positional);
                 restore_scoped_assignments(state, saved_assignments);
 

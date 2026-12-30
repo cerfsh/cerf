@@ -45,6 +45,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   the process environment across repeated assignments; previously the attribute
   was lost on the first reassignment and child processes froze at the stale
   value.
+- A negated `for` loop over a readonly variable (`! for R in a { }` with
+  `declare -r R`) exits with the inverted status like every other failing
+  command instead of the raw failure status 1.
+- Exported function-local variables are visible to child processes launched
+  inside the call: `apply_exported_env` overlays them from the function
+  scopes, and loop variables, `io.read` targets, and plain assignments sync
+  them into the process environment again. Popping the function scope
+  restores the saved environment entries, so the values still cannot leak out
+  of the call.
 
 ## [0.6.0] - 2026-12-19
 
