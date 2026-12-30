@@ -16,6 +16,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Write failures no longer panic the shell: every stdout print in a builtin reports `cerf: NAME: write error: ...` and exits non-zero (a closed pipe on stdout stays success), job notifications ignore write failures instead of aborting, and diagnostics that cannot reach stderr are dropped silently, so a broken pipe, a full device, or a closed descriptor can no longer kill the shell or abort it in release builds.
 - Plain assignments, `for` loop variables, and `io.read` now keep the export
   attribute of the variable they replace. Exported variables stay in sync with
   the process environment across repeated assignments; previously the attribute
