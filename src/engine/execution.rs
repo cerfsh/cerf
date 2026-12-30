@@ -92,7 +92,12 @@ fn internal_command(name: &str, args: &[String], private_pipe: bool) -> Command 
 fn apply_exported_env(command: &mut Command, state: &ShellState) {
     for (name, variable) in &state.variables {
         if variable.exported {
-            command.env(name, variable.value.as_string());
+            let value = variable.value.as_string();
+            // A NUL byte cannot travel through the environment; spawning
+            // with it fails outright, so leave the inherited value in place.
+            if !value.contains('\0') {
+                command.env(name, value);
+            }
         }
     }
 }
@@ -1581,6 +1586,12 @@ fn execute_node(
             let expanded_items = expand_globs(&expanded_items_vars);
             let mut final_code = 0;
             for item in expanded_items {
+                // A readonly variable may not be reassigned by the loop,
+                // matching every other assignment path.
+                if state.get_var(var).is_some_and(|v| v.readonly) {
+                    eprintln!("cerf: {}: readonly variable", var);
+                    return (ExecutionResult::KeepRunning, 1);
+                }
                 // A loop variable keeps the export attribute of the variable
                 // it replaces, so exported variables stay in sync with the
                 // process environment on every iteration.
@@ -1588,7 +1599,12 @@ fn execute_node(
                 let mut item_var = Variable::new_string(item.clone());
                 item_var.exported = exported;
                 state.set_var(var, item_var);
-                if exported {
+                // Skip the environment sync when the variable is stored in a
+                // function-local scope: popping the scope never restores the
+                // process environment, so the last item would leak out of the
+                // function while the shell variable keeps its old value. NUL
+                // bytes cannot be stored in the environment at all.
+                if exported && !item.contains('\0') && !state.resolves_to_local_scope(var) {
                     unsafe {
                         std::env::set_var(var, &item);
                     }

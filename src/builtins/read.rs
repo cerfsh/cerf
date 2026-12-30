@@ -140,7 +140,13 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
         let mut read_var = crate::engine::state::Variable::new_string(val.to_string());
         read_var.exported = exported;
         state.set_var(var_name, read_var);
-        if std::env::var(var_name).is_ok() {
+        // Sync the environment only when the variable is exported; mere
+        // presence there is not enough (`export F` before `io.read F` leaves
+        // the process environment without F, so the read value would desync).
+        // NUL bytes cannot be stored in the environment at all, and a
+        // function-local variable must not be synced either: popping the
+        // scope never restores the process environment.
+        if exported && !val.contains('\0') && !state.resolves_to_local_scope(var_name) {
             unsafe {
                 std::env::set_var(var_name, val);
             }

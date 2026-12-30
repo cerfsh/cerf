@@ -1755,6 +1755,86 @@ fn plain_assignments_keep_the_export_attribute() {
 }
 
 #[test]
+fn io_read_syncs_the_environment_only_when_variable_is_exported() {
+    let read_input = std::env::temp_dir().join("cerf-read-export-attr-test.txt");
+    std::fs::write(&read_input, "val\n").expect("write read input");
+
+    // `export F` alone leaves the process environment without F, so the read
+    // must sync the environment for the exported variable anyway.
+    let script = format!("export F; io.read F < \"{}\"; export", read_input.display());
+    let output = cerf().args(["-c", &script]).output().expect("run cerf");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("export F='val'"),
+        "{output:?}"
+    );
+
+    // An unexported variable stays out of the environment even when read fills
+    // it while the environment happens to lack the name.
+    let script = format!(
+        "ZZ_READ=1; io.read ZZ_READ < \"{}\"; printenv ZZ_READ",
+        read_input.display()
+    );
+    let output = cerf().args(["-c", &script]).output().expect("run cerf");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    let _ = std::fs::remove_file(&read_input);
+}
+
+#[test]
+fn loop_variable_with_nul_byte_stays_out_of_the_environment() {
+    // A NUL byte cannot be stored in the environment; the loop must skip the
+    // sync instead of panicking or failing child spawns.
+    let output = cerf()
+        .args([
+            "-c",
+            "export P=x; for P in \"$(printf 'a\\0b')\" { }; printenv P",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "x\n");
+}
+
+#[test]
+fn for_loop_rejects_readonly_variables_like_other_assignments() {
+    let output = cerf()
+        .args([
+            "-c",
+            "declare -r -x R=1; for R in a b { io.echo iter; }; io.echo $R",
+        ])
+        .output()
+        .expect("run cerf");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("readonly"),
+        "{output:?}"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n");
+
+    let output = cerf()
+        .args(["-c", "declare -r R=1; for R in a { }"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+}
+
+#[test]
+fn loop_environment_sync_skips_function_local_variables() {
+    // Popping the function scope never restores the process environment, so
+    // syncing a local loop variable would leak the last item out of the call.
+    let output = cerf()
+        .args([
+            "-c",
+            "export P=global; func f { local P; for P in a b { }; }; f; io.echo $P; printenv P; export",
+        ])
+        .output()
+        .expect("run cerf");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("global\n"), "{output:?}");
+    assert!(stdout.contains("export P='global'"), "{output:?}");
+    assert!(!stdout.contains("export P='b'"), "{output:?}");
+}
+
+#[test]
 fn invalid_environment_names_report_errors_instead_of_panicking() {
     for script in ["declare -x =foo", "unset a=b", "export =foo"] {
         let output = cerf().args(["-c", script]).output().expect("run cerf");

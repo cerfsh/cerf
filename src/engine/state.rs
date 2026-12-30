@@ -319,6 +319,16 @@ impl ShellState {
         self.variables.get_mut(name)
     }
 
+    /// Whether `name` resolves to a variable stored in a function scope rather
+    /// than the global table.
+    ///
+    /// Environment writes must skip such variables: popping the scope never
+    /// restores the process environment, so syncing them leaks the value out
+    /// of the function while the shell variable keeps its old global value.
+    pub fn resolves_to_local_scope(&self, name: &str) -> bool {
+        self.scopes.iter().any(|scope| scope.contains_key(name))
+    }
+
     /// Replace the positional parameters (`$1`, `$#`, `$@`, `$*`).
     ///
     /// Both [`ShellState::positional_args`] and the corresponding variables
