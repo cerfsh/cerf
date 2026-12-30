@@ -477,13 +477,11 @@ fn strip_comments(input: &str) -> String {
     // True until a non-delimiter character is emitted; comments may only
     // start at a word boundary.
     let mut at_word_start = true;
-    // Plain `(` groups: true when the open paren is command syntax rather
-    // than a literal word character, so its close still starts a word.
-    let mut paren_groups: Vec<bool> = Vec::new();
-    let mut brace_groups: Vec<bool> = Vec::new();
-    // `${` / `$(` expansions: their closing brace or paren continues the word.
-    let mut dollar_braces = 0usize;
-    let mut dollar_parens = 0usize;
+    // Paren frames: (dollar_open, syntax) — true syntax when the open paren
+    // is command syntax rather than a literal word character.
+    let mut paren_frames: Vec<(bool, bool)> = Vec::new();
+    // Brace frames: (dollar_open, word_flag_at_open).
+    let mut brace_frames: Vec<(bool, bool)> = Vec::new();
     // True right after a command separator, where `(` opens a subshell.
     let mut after_separator = true;
 
@@ -498,7 +496,7 @@ fn strip_comments(input: &str) -> String {
 
         if !in_single && ch == '$' {
             if chars.peek() == Some(&'{') {
-                dollar_braces += 1;
+                brace_frames.push((true, false));
                 out.push('$');
                 out.push('{');
                 chars.next();
@@ -507,12 +505,14 @@ fn strip_comments(input: &str) -> String {
                 continue;
             }
             if chars.peek() == Some(&'(') {
-                dollar_parens += 1;
+                paren_frames.push((true, true));
                 out.push('$');
                 out.push('(');
                 chars.next();
-                at_word_start = false;
-                after_separator = false;
+                // The substitution body is a fresh command list: comments
+                // and subshells inside it start at a word/command start.
+                at_word_start = true;
+                after_separator = true;
                 continue;
             }
         }
@@ -546,42 +546,75 @@ fn strip_comments(input: &str) -> String {
                 at_word_start = true;
                 after_separator = true;
             }
-            '\n' | ' ' | '\t' | '\r' | ';' | '&' | '|' => {
+            '\n' => {
                 out.push(ch);
                 at_word_start = true;
-                after_separator = matches!(ch, '\n' | ';' | '&' | '|');
+                after_separator = true;
+            }
+            ' ' | '\t' | '\r' | ';' | '&' | '|' => {
+                out.push(ch);
+                at_word_start = true;
+                if matches!(ch, ';' | '&' | '|') {
+                    after_separator = true;
+                }
             }
             '(' => {
                 out.push(ch);
-                paren_groups.push(after_separator && at_word_start);
-                at_word_start = true;
-                after_separator = false;
+                if in_single || in_double {
+                    // Quoted parens are literal word characters.
+                    at_word_start = false;
+                    after_separator = false;
+                } else {
+                    paren_frames.push((false, after_separator && at_word_start));
+                    at_word_start = true;
+                    after_separator = false;
+                }
             }
             ')' => {
                 out.push(ch);
-                if dollar_parens > 0 {
-                    dollar_parens -= 1;
+                let top_dollar = paren_frames.last().is_some_and(|(dollar, _)| *dollar);
+                if (in_single || in_double) && !top_dollar {
                     at_word_start = false;
-                } else if let Some(syntax) = paren_groups.pop() {
-                    at_word_start = syntax;
+                    after_separator = false;
+                } else if let Some((dollar, syntax)) = paren_frames.pop() {
+                    // A substitution close continues the outer word; a plain
+                    // group restores whether its open was command syntax.
+                    at_word_start = if dollar { false } else { syntax };
+                    after_separator = false;
+                } else {
+                    after_separator = false;
                 }
-                after_separator = false;
             }
             '{' => {
                 out.push(ch);
-                brace_groups.push(at_word_start);
-                at_word_start = true;
-                after_separator = false;
+                if in_single || in_double {
+                    at_word_start = false;
+                    after_separator = false;
+                } else {
+                    brace_frames.push((false, at_word_start));
+                    at_word_start = true;
+                    after_separator = false;
+                }
             }
             '}' => {
                 out.push(ch);
-                if dollar_braces > 0 {
-                    dollar_braces -= 1;
+                let top_dollar = brace_frames.last().is_some_and(|(dollar, _)| *dollar);
+                if (in_single || in_double) && !top_dollar {
                     at_word_start = false;
-                } else if let Some(syntax) = brace_groups.pop() {
-                    at_word_start = syntax;
+                    after_separator = false;
+                } else if let Some((dollar, word_flag)) = brace_frames.pop() {
+                    at_word_start = if dollar { false } else { word_flag };
+                    after_separator = false;
+                } else {
+                    after_separator = false;
                 }
-                after_separator = false;
+            }
+            '!' if at_word_start && !in_single && !in_double => {
+                out.push(ch);
+                at_word_start = false;
+                // The negation prefix starts a command, so a following `(`
+                // is subshell syntax and its close still starts a word.
+                after_separator = true;
             }
             _ => {
                 out.push(ch);
