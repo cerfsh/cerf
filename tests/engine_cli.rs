@@ -3818,6 +3818,48 @@ fn a_command_may_follow_a_block_closed_by_brace_on_its_own_line() {
 }
 
 #[test]
+fn a_hash_after_a_closing_brace_or_paren_continues_the_word() {
+    let expansion = cerf()
+        .args(["-c", "io.echo ${HOME}#x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(
+        String::from_utf8_lossy(&expansion.stdout),
+        format!("{}#x\n", std::env::var("HOME").unwrap_or_default())
+    );
+    assert_eq!(expansion.status.code(), Some(0), "{expansion:?}");
+
+    let substitution = cerf()
+        .args(["-c", "io.echo $(echo hi)#x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&substitution.stdout), "hi#x\n");
+    assert_eq!(substitution.status.code(), Some(0), "{substitution:?}");
+
+    let literal_paren = cerf()
+        .args(["-c", "io.echo (a)#x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&literal_paren.stdout), "(a)#x\n");
+    assert_eq!(literal_paren.status.code(), Some(0), "{literal_paren:?}");
+
+    let glued_brace = cerf()
+        .args(["-c", "io.echo a}#b"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&glued_brace.stdout), "a}#b\n");
+    assert_eq!(glued_brace.status.code(), Some(0), "{glued_brace:?}");
+
+    // A syntax close still starts a comment, like bash.
+    let subshell = cerf()
+        .args(["-c", "(echo hi)#x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&subshell.stdout), "hi\n");
+    assert_eq!(subshell.status.code(), Some(0), "{subshell:?}");
+}
+
+#[test]
 fn background_blocks_and_pipeline_functions_inherit_unexported_state() {
     let background = cerf()
         .args([
