@@ -42,7 +42,7 @@ pub fn run(args: &[String], state: &mut ShellState, local_scope: bool) -> i32 {
     let targets = &args[i..];
 
     if local_scope && state.scopes.is_empty() {
-        eprintln!("cerf: local: can only be used in a function");
+        errln!("cerf: local: can only be used in a function");
         return 1;
     }
 
@@ -62,7 +62,7 @@ pub fn run(args: &[String], state: &mut ShellState, local_scope: bool) -> i32 {
         }
 
         if !is_valid_name(name) {
-            eprintln!("cerf: declare: '{}': not a valid identifier", name);
+            errln!("cerf: declare: '{}': not a valid identifier", name);
             exit_code = 1;
             continue;
         }
@@ -74,7 +74,7 @@ pub fn run(args: &[String], state: &mut ShellState, local_scope: bool) -> i32 {
         // flag first and then rejected every `declare -r name=value`, even
         // when the variable did not exist.
         if value_str.is_some() && old_var.as_ref().is_some_and(|var| var.readonly) {
-            eprintln!("cerf: declare: {}: readonly variable", name);
+            errln!("cerf: declare: {}: readonly variable", name);
             exit_code = 1;
             continue;
         }

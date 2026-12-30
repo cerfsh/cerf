@@ -22,7 +22,7 @@ pub fn report(command: &str, outcome: Result<(), Error>) -> (ExecutionResult, i3
     match outcome {
         Ok(()) => (ExecutionResult::KeepRunning, 0),
         Err(error) => {
-            eprintln!("cerf: {command}: {}", error.message());
+            errln!("cerf: {command}: {}", error.message());
             (ExecutionResult::KeepRunning, error.code())
         }
     }

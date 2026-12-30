@@ -38,7 +38,7 @@ pub fn report(command: &str, outcome: Outcome) -> (ExecutionResult, i32) {
     match outcome {
         Ok(code) => (ExecutionResult::KeepRunning, code),
         Err(error) => {
-            eprintln!("cerf: {}: {}", command, error.message);
+            errln!("cerf: {}: {}", command, error.message);
             (ExecutionResult::KeepRunning, error.code)
         }
     }

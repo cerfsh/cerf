@@ -54,7 +54,7 @@ fn touch(path: &Path) -> std::io::Result<()> {
 
 pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     if args.is_empty() {
-        eprintln!("cerf: fs.touch: missing file operand");
+        errln!("cerf: fs.touch: missing file operand");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -62,7 +62,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     for arg in args {
         let path = expand_home(arg);
         if let Err(e) = touch(&path) {
-            eprintln!("cerf: fs.touch: cannot touch '{}': {}", arg, e);
+            errln!("cerf: fs.touch: cannot touch '{}': {}", arg, e);
             exit_code = 1;
         }
     }

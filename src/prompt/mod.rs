@@ -106,10 +106,10 @@ impl PromptEngine {
                     break;
                 }
                 ExecutionResult::Break | ExecutionResult::Continue => {
-                    eprintln!("cerf: {name}: loop control outside a hook loop");
+                    errln!("cerf: {name}: loop control outside a hook loop");
                 }
                 ExecutionResult::KeepRunning if code != 0 => {
-                    eprintln!("cerf: {name}: hook exited with status {code}");
+                    errln!("cerf: {name}: hook exited with status {code}");
                 }
                 ExecutionResult::KeepRunning => {}
             }

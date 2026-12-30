@@ -29,7 +29,7 @@ thread_local! {
 /// finishes).
 pub fn run(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
     if args.is_empty() {
-        eprintln!("cerf: source: filename argument required");
+        errln!("cerf: source: filename argument required");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -38,7 +38,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
     let contents = match fs::read_to_string(&path) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("cerf: source: {}: {}", path.display(), e);
+            errln!("cerf: source: {}: {}", path.display(), e);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -46,7 +46,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
     // Guard against infinite recursion.
     let depth = SOURCE_DEPTH.with(|d| d.get());
     if depth >= MAX_SOURCE_DEPTH {
-        eprintln!(
+        errln!(
             "cerf: source: maximum recursion depth ({}) exceeded while sourcing '{}'",
             MAX_SOURCE_DEPTH,
             path.display()

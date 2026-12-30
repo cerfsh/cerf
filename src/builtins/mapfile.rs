@@ -20,7 +20,7 @@ pub fn mapfile_runner(args: &[String], state: &mut ShellState) -> (ExecutionResu
             remove_newline = true;
             i += 1;
         } else if args[i].starts_with('-') {
-            eprintln!("cerf: mapfile: invalid option {}", args[i]);
+            errln!("cerf: mapfile: invalid option {}", args[i]);
             return (ExecutionResult::KeepRunning, 1);
         } else {
             array_name = args[i].clone();
@@ -36,7 +36,7 @@ pub fn mapfile_runner(args: &[String], state: &mut ShellState) -> (ExecutionResu
             (ExecutionResult::KeepRunning, 0)
         }
         Err(error) => {
-            eprintln!("cerf: mapfile: read error: {}", error);
+            errln!("cerf: mapfile: read error: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }

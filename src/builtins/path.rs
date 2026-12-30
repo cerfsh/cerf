@@ -105,7 +105,7 @@ fn report(command: &str, outcome: Outcome) -> (ExecutionResult, i32) {
 }
 
 fn report_error(command: &str, error: PathError) -> (ExecutionResult, i32) {
-    eprintln!("cerf: {}: {}", command, error.message);
+    errln!("cerf: {}: {}", command, error.message);
     (ExecutionResult::KeepRunning, error.code)
 }
 

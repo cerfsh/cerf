@@ -43,7 +43,7 @@ pub fn run(args: &[String], invoked_as_bracket: bool) -> i32 {
     // When invoked as `[`, the last argument must be `]`.
     let expr_args = if invoked_as_bracket {
         if args.is_empty() || args.last() != Some(&"]") {
-            eprintln!("cerf: [: missing closing `]`");
+            errln!("cerf: [: missing closing `]`");
             return 2;
         }
         &args[..args.len() - 1]
@@ -55,7 +55,7 @@ pub fn run(args: &[String], invoked_as_bracket: bool) -> i32 {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(error) => {
-            eprintln!("cerf: test: {}", error);
+            errln!("cerf: test: {}", error);
             2
         }
     }

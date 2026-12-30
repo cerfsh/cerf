@@ -27,13 +27,13 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
         // `std::env::remove_var` panics for empty names and names containing
         // `=`, so reject invalid identifiers before touching the environment.
         if !is_valid_name(arg) {
-            eprintln!("cerf: unset: '{}': not a valid identifier", arg);
+            errln!("cerf: unset: '{}': not a valid identifier", arg);
             exit_code = 1;
             continue;
         }
 
         if state.get_var(arg).is_some_and(|var| var.readonly) {
-            eprintln!("cerf: unset: {}: readonly variable", arg);
+            errln!("cerf: unset: {}: readonly variable", arg);
             exit_code = 1;
             continue;
         }

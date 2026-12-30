@@ -21,7 +21,7 @@ pub const COMMAND_INFO_MORE: CommandInfo = CommandInfo {
 
 pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     if args.is_empty() {
-        eprintln!("cerf: fs.less: missing file operand");
+        errln!("cerf: fs.less: missing file operand");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -29,7 +29,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     let file = match fs::File::open(&path) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("cerf: fs.less: {}: {}", args[0], e);
+            errln!("cerf: fs.less: {}: {}", args[0], e);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -44,12 +44,12 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
                 Some(Ok(line)) => {
                     let mut stdout = io::stdout().lock();
                     if let Err(error) = writeln!(stdout, "{}", line) {
-                        eprintln!("cerf: fs.less: write error: {}", error);
+                        errln!("cerf: fs.less: write error: {}", error);
                         return (ExecutionResult::KeepRunning, 1);
                     }
                 }
                 Some(Err(e)) => {
-                    eprintln!("cerf: fs.less: error reading file: {}", e);
+                    errln!("cerf: fs.less: error reading file: {}", e);
                     return (ExecutionResult::KeepRunning, 1);
                 }
                 None => return (ExecutionResult::KeepRunning, 0),
@@ -59,7 +59,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
         {
             let mut stdout = io::stdout().lock();
             if let Err(error) = write!(stdout, "--More--").and_then(|()| stdout.flush()) {
-                eprintln!("cerf: fs.less: write error: {}", error);
+                errln!("cerf: fs.less: write error: {}", error);
                 return (ExecutionResult::KeepRunning, 1);
             }
         }

@@ -34,7 +34,7 @@ fn refusal(arg: &str, recursive: bool) -> Option<String> {
 
 pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     if args.is_empty() {
-        eprintln!("cerf: fs.rm: missing operand");
+        errln!("cerf: fs.rm: missing operand");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -50,7 +50,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     }
 
     if files.is_empty() {
-        eprintln!("cerf: fs.rm: missing operand");
+        errln!("cerf: fs.rm: missing operand");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -58,7 +58,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     for arg in files {
         let path = expand_home(arg);
         if let Some(reason) = refusal(arg, recursive) {
-            eprintln!("cerf: fs.rm: {}", reason);
+            errln!("cerf: fs.rm: {}", reason);
             exit_code = 1;
             continue;
         }
@@ -68,7 +68,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(e) => {
-                eprintln!("cerf: fs.rm: cannot remove '{}': {}", arg, e);
+                errln!("cerf: fs.rm: cannot remove '{}': {}", arg, e);
                 exit_code = 1;
                 continue;
             }
@@ -85,7 +85,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
         };
 
         if let Err(e) = res {
-            eprintln!("cerf: fs.rm: cannot remove '{}': {}", arg, e);
+            errln!("cerf: fs.rm: cannot remove '{}': {}", arg, e);
             exit_code = 1;
         }
     }

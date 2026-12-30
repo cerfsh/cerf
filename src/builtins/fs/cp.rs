@@ -14,7 +14,7 @@ pub const COMMAND_INFO: CommandInfo = CommandInfo {
 
 pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     if args.len() < 2 {
-        eprintln!("cerf: fs.cp: missing file operand");
+        errln!("cerf: fs.cp: missing file operand");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -24,7 +24,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
     // With multiple sources, destination must be a directory
     if sources.len() > 1 && !dest.is_dir() {
-        eprintln!("cerf: fs.cp: target '{}' is not a directory", dest_arg);
+        errln!("cerf: fs.cp: target '{}' is not a directory", dest_arg);
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -36,7 +36,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
             let filename = match Path::new(&src).file_name() {
                 Some(name) => name,
                 None => {
-                    eprintln!("cerf: fs.cp: cannot determine filename for '{}'", src_arg);
+                    errln!("cerf: fs.cp: cannot determine filename for '{}'", src_arg);
                     return (ExecutionResult::KeepRunning, 1);
                 }
             };
@@ -48,7 +48,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
         // `fs::copy` truncates the destination before reading the source, so a
         // same-file copy (direct, hard link, or symlink) would destroy the source.
         if is_same_file(&src, &final_dest).unwrap_or(false) {
-            eprintln!(
+            errln!(
                 "cerf: fs.cp: '{}' and '{}' are the same file",
                 src_arg,
                 final_dest.display()
@@ -57,7 +57,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
         }
 
         if let Err(e) = fs::copy(&src, &final_dest) {
-            eprintln!(
+            errln!(
                 "cerf: fs.cp: cannot copy '{}' to '{}': {}",
                 src_arg,
                 final_dest.display(),

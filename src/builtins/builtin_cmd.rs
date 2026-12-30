@@ -22,6 +22,6 @@ pub fn builtin_runner(args: &[String], state: &mut ShellState) -> (ExecutionResu
         return (cmd_info.run)(&args[1..], state);
     }
 
-    eprintln!("cerf: builtin: {}: not a shell builtin", name);
+    errln!("cerf: builtin: {}: not a shell builtin", name);
     (ExecutionResult::KeepRunning, 1)
 }
