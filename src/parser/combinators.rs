@@ -422,7 +422,9 @@ fn parse_block_body(input: &str) -> IResult<&str, Vec<CommandEntry>> {
     }
 
     let (input, entries) = parse_command_list(input)?;
-    let (input, _) = delimited(multispace0, char('}'), multispace0).parse(input)?;
+    // Only spaces may follow the closing brace. The newline is left in
+    // place so the enclosing command list treats it as an implicit `;`.
+    let (input, _) = delimited(multispace0, char('}'), space0).parse(input)?;
     Ok((input, entries))
 }
 

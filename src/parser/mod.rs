@@ -468,6 +468,46 @@ fn validate_unsupported_syntax(input: &str) -> Result<(), String> {
 /// A `#` starts a comment only at the beginning of a word (start of input or
 /// after whitespace / a control operator), matching POSIX. A `#` inside a word
 /// (`foo#bar`) or inside quotes stays literal.
+/// True when the word ending just before horizontal whitespace is an
+/// if/elif/while condition keyword at command position, so a following `!`
+/// negates the condition's pipeline. The keyword must start a token, and a
+/// preceding closer only counts when it closed syntax rather than sitting
+/// literal mid-word.
+fn condition_keyword_before(
+    out: &str,
+    close_syntax: bool,
+    open_syntax: bool,
+    paren_open_syntax: bool,
+) -> bool {
+    let bytes = out.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 && matches!(bytes[i - 1], b' ' | b'\t' | b'\r') {
+        i -= 1;
+    }
+    let end = i;
+    while i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_') {
+        i -= 1;
+    }
+    let word = &out[i..end];
+    if !matches!(word, "if" | "elif" | "while") {
+        return false;
+    }
+    while i > 0 && matches!(bytes[i - 1], b' ' | b'\t' | b'\r') {
+        i -= 1;
+    }
+    if i == 0 {
+        return true;
+    }
+    let predecessor = bytes[i - 1];
+    match predecessor {
+        b';' | b'&' | b'|' | b'\n' => true,
+        b'{' => open_syntax,
+        b'(' => paren_open_syntax,
+        b')' | b'}' => close_syntax,
+        _ => false,
+    }
+}
+
 fn strip_comments(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -477,13 +517,55 @@ fn strip_comments(input: &str) -> String {
     // True until a non-delimiter character is emitted; comments may only
     // start at a word boundary.
     let mut at_word_start = true;
+    // Paren frames: (dollar_open, syntax) — true syntax when the open paren
+    // is command syntax rather than a literal word character.
+    let mut paren_frames: Vec<(bool, bool)> = Vec::new();
+    // Brace frames: (dollar_open, word_flag_at_open).
+    let mut brace_frames: Vec<(bool, bool)> = Vec::new();
+    // True right after a command separator, where `(` opens a subshell.
+    let mut after_separator = true;
+    // True when the previous emitted character was part of a word, so the
+    // keyword lookup runs once on the word-to-whitespace transition.
+    let mut last_word_char = false;
+    // True when the most recent unquoted close was syntax, so a spaced
+    // closer before a condition keyword still marks command position.
+    let mut close_syntax = false;
+    // True when the most recent unquoted `{` opened syntax (a block body).
+    let mut open_syntax = false;
+    // True when the most recent unquoted `(` opened a command subshell.
+    let mut paren_open_syntax = false;
 
     while let Some(ch) = chars.next() {
         if escaped {
             out.push(ch);
             escaped = false;
             at_word_start = false;
+            after_separator = false;
             continue;
+        }
+
+        if !in_single && ch == '$' {
+            if chars.peek() == Some(&'{') {
+                brace_frames.push((true, false));
+                out.push('$');
+                out.push('{');
+                chars.next();
+                at_word_start = false;
+                after_separator = false;
+                continue;
+            }
+            if chars.peek() == Some(&'(') {
+                paren_frames.push((true, true));
+                out.push('$');
+                out.push('(');
+                chars.next();
+                // The substitution body is a fresh command list: comments
+                // and subshells inside it start at a word/command start.
+                at_word_start = true;
+                after_separator = true;
+                paren_open_syntax = true;
+                continue;
+            }
         }
 
         match ch {
@@ -495,11 +577,13 @@ fn strip_comments(input: &str) -> String {
                 in_single = !in_single;
                 out.push(ch);
                 at_word_start = false;
+                after_separator = false;
             }
             '"' if !in_single => {
                 in_double = !in_double;
                 out.push(ch);
                 at_word_start = false;
+                after_separator = false;
             }
             '#' if !in_single && !in_double && at_word_start => {
                 // Drop the comment through the end of the line, but keep the
@@ -511,14 +595,119 @@ fn strip_comments(input: &str) -> String {
                     }
                 }
                 at_word_start = true;
+                after_separator = true;
             }
-            '\n' | ' ' | '\t' | '\r' | ';' | '&' | '|' | '(' | ')' | '{' | '}' => {
+            '\n' => {
                 out.push(ch);
                 at_word_start = true;
+                after_separator = true;
+            }
+            ' ' | '\t' | '\r' | ';' | '&' | '|' => {
+                out.push(ch);
+                at_word_start = true;
+                let from_word = last_word_char;
+                last_word_char = false;
+                after_separator = if matches!(ch, ';' | '&' | '|') {
+                    true
+                } else if from_word {
+                    after_separator
+                        || condition_keyword_before(
+                            &out,
+                            close_syntax,
+                            open_syntax,
+                            paren_open_syntax,
+                        )
+                } else {
+                    after_separator
+                };
+            }
+            '(' => {
+                out.push(ch);
+                if in_single || in_double {
+                    // Quoted parens are literal word characters.
+                    at_word_start = false;
+                    after_separator = false;
+                    paren_open_syntax = false;
+                } else {
+                    let syntax = after_separator && at_word_start;
+                    paren_frames.push((false, syntax));
+                    at_word_start = true;
+                    // A command subshell body starts a fresh command list.
+                    after_separator = syntax;
+                    paren_open_syntax = syntax;
+                }
+            }
+            ')' => {
+                out.push(ch);
+                let top_dollar = paren_frames.last().is_some_and(|(dollar, _)| *dollar);
+                if (in_single || in_double) && !top_dollar {
+                    at_word_start = false;
+                    after_separator = false;
+                    close_syntax = false;
+                } else if let Some((dollar, syntax)) = paren_frames.pop() {
+                    // A substitution close continues the outer word; a plain
+                    // group restores whether its open was command syntax.
+                    at_word_start = if dollar { false } else { syntax };
+                    after_separator = false;
+                    close_syntax = !dollar && syntax;
+                } else {
+                    after_separator = false;
+                    close_syntax = false;
+                }
+            }
+            '{' => {
+                out.push(ch);
+                if in_single || in_double {
+                    at_word_start = false;
+                    after_separator = false;
+                    open_syntax = false;
+                } else {
+                    let word_flag = at_word_start;
+                    brace_frames.push((false, word_flag));
+                    at_word_start = true;
+                    // A block body starts a fresh command list.
+                    after_separator = word_flag;
+                    open_syntax = word_flag;
+                }
+            }
+            '}' => {
+                out.push(ch);
+                let top_dollar = brace_frames.last().is_some_and(|(dollar, _)| *dollar);
+                if (in_single || in_double) && !top_dollar {
+                    at_word_start = false;
+                    after_separator = false;
+                    close_syntax = false;
+                    open_syntax = false;
+                } else if let Some((dollar, word_flag)) = brace_frames.pop() {
+                    at_word_start = if dollar { false } else { word_flag };
+                    after_separator = false;
+                    close_syntax = !dollar && word_flag;
+                    open_syntax = false;
+                } else {
+                    after_separator = false;
+                    close_syntax = false;
+                    open_syntax = false;
+                }
+            }
+            '!' if at_word_start && !in_single && !in_double => {
+                out.push(ch);
+                at_word_start = false;
+                // Only a `!` at command position is pipeline negation;
+                // ordinary arguments keep the separator state unchanged so
+                // they do not flip how a following `(` is classified. A
+                // condition-leading keyword (if/elif/while) is command
+                // position even though its word cleared the separator.
+                if !after_separator
+                    && condition_keyword_before(&out, close_syntax, open_syntax, paren_open_syntax)
+                {
+                    after_separator = true;
+                }
             }
             _ => {
                 out.push(ch);
                 at_word_start = false;
+                after_separator = false;
+                last_word_char = true;
             }
         }
     }

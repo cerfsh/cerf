@@ -3755,6 +3755,146 @@ fn subshells_are_recognized_after_negation_and_pipes() {
 }
 
 #[test]
+fn a_command_may_follow_a_block_closed_by_brace_on_its_own_line() {
+    let func = cerf()
+        .args(["-c", "func hello {\n    echo \"Hello, Cerf!\"\n}\nhello\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&func.stdout), "Hello, Cerf!\n");
+    assert_eq!(func.status.code(), Some(0), "{func:?}");
+
+    let if_case = cerf()
+        .args(["-c", "if test.true {\n echo in\n}\necho after\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&if_case.stdout), "in\nafter\n");
+    assert_eq!(if_case.status.code(), Some(0), "{if_case:?}");
+
+    let for_case = cerf()
+        .args(["-c", "for x in a b {\n echo $x\n}\necho after\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&for_case.stdout), "a\nb\nafter\n");
+    assert_eq!(for_case.status.code(), Some(0), "{for_case:?}");
+
+    let while_case = cerf()
+        .args(["-c", "while test.false {\n echo x\n}\necho after\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&while_case.stdout), "after\n");
+    assert_eq!(while_case.status.code(), Some(0), "{while_case:?}");
+
+    let loop_case = cerf()
+        .args(["-c", "loop {\n break\n}\necho after\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&loop_case.stdout), "after\n");
+    assert_eq!(loop_case.status.code(), Some(0), "{loop_case:?}");
+
+    let else_next_line = cerf()
+        .args([
+            "-c",
+            "if test.false {\n echo a\n}\nelse {\n echo b\n}\necho done\n",
+        ])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&else_next_line.stdout), "b\ndone\n");
+    assert_eq!(else_next_line.status.code(), Some(0), "{else_next_line:?}");
+
+    // The explicit connector on the same line keeps working.
+    let semicolon = cerf()
+        .args(["-c", "func hello {\n echo hi\n}; hello\n"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&semicolon.stdout), "hi\n");
+    assert_eq!(semicolon.status.code(), Some(0), "{semicolon:?}");
+
+    // Gluing a token to the closing brace without a connector stays an error.
+    let glued = cerf()
+        .args(["-c", "if test.true { echo hi } echo after"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(glued.status.code(), Some(2), "{glued:?}");
+}
+
+#[test]
+fn a_hash_after_a_closing_brace_or_paren_continues_the_word() {
+    let expansion = cerf()
+        .args(["-c", "X=abc; io.echo ${X}#x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&expansion.stdout), "abc#x\n");
+    assert_eq!(expansion.status.code(), Some(0), "{expansion:?}");
+
+    let substitution = cerf()
+        .args(["-c", "io.echo $(echo hi)#x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&substitution.stdout), "hi#x\n");
+    assert_eq!(substitution.status.code(), Some(0), "{substitution:?}");
+
+    let literal_paren = cerf()
+        .args(["-c", "io.echo (a)#x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&literal_paren.stdout), "(a)#x\n");
+    assert_eq!(literal_paren.status.code(), Some(0), "{literal_paren:?}");
+
+    let glued_brace = cerf()
+        .args(["-c", "io.echo a}#b"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&glued_brace.stdout), "a}#b\n");
+    assert_eq!(glued_brace.status.code(), Some(0), "{glued_brace:?}");
+
+    // A syntax close still starts a comment, like bash.
+    let subshell = cerf()
+        .args(["-c", "(echo hi)#x"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&subshell.stdout), "hi\n");
+    assert_eq!(subshell.status.code(), Some(0), "{subshell:?}");
+}
+
+#[test]
+fn standalone_assignments_reject_invalid_identifiers() {
+    let positional = cerf()
+        .args(["-c", "1=oops; io.echo \"[$1]\""])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&positional.stdout), "[]\n");
+    assert!(
+        String::from_utf8_lossy(&positional.stderr).contains("not a valid identifier"),
+        "{positional:?}"
+    );
+
+    let dashed = cerf()
+        .args(["-c", "x-y=3; set"])
+        .output()
+        .expect("run cerf");
+    assert!(
+        String::from_utf8_lossy(&dashed.stderr).contains("not a valid identifier"),
+        "{dashed:?}"
+    );
+    assert!(!String::from_utf8_lossy(&dashed.stdout).contains("x-y=3"));
+
+    let standalone = cerf().args(["-c", "x-y=3"]).output().expect("run cerf");
+    assert_eq!(standalone.status.code(), Some(1), "{standalone:?}");
+    assert!(
+        String::from_utf8_lossy(&standalone.stderr).contains("not a valid identifier"),
+        "{standalone:?}"
+    );
+
+    // A valid assignment still applies.
+    let valid = cerf()
+        .args(["-c", "OKVAR=ok; io.echo $OKVAR"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&valid.stdout), "ok\n");
+    assert_eq!(valid.status.code(), Some(0), "{valid:?}");
+}
+
+#[test]
 fn background_blocks_and_pipeline_functions_inherit_unexported_state() {
     let background = cerf()
         .args([
