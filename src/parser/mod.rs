@@ -468,6 +468,33 @@ fn validate_unsupported_syntax(input: &str) -> Result<(), String> {
 /// A `#` starts a comment only at the beginning of a word (start of input or
 /// after whitespace / a control operator), matching POSIX. A `#` inside a word
 /// (`foo#bar`) or inside quotes stays literal.
+/// True when the word ending just before horizontal whitespace is an
+/// if/elif/while condition keyword at command position, so a following `!`
+/// negates the condition's pipeline.
+fn condition_keyword_before(out: &str) -> bool {
+    let bytes = out.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 && matches!(bytes[i - 1], b' ' | b'\t' | b'\r') {
+        i -= 1;
+    }
+    let end = i;
+    while i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_') {
+        i -= 1;
+    }
+    let word = &out[i..end];
+    if !matches!(word, "if" | "elif" | "while") {
+        return false;
+    }
+    while i > 0 && matches!(bytes[i - 1], b' ' | b'\t' | b'\r') {
+        i -= 1;
+    }
+    i == 0
+        || matches!(
+            bytes[i - 1],
+            b';' | b'&' | b'|' | b'\n' | b'(' | b'{' | b'}' | b')'
+        )
+}
+
 fn strip_comments(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -554,9 +581,11 @@ fn strip_comments(input: &str) -> String {
             ' ' | '\t' | '\r' | ';' | '&' | '|' => {
                 out.push(ch);
                 at_word_start = true;
-                if matches!(ch, ';' | '&' | '|') {
-                    after_separator = true;
-                }
+                after_separator = if matches!(ch, ';' | '&' | '|') {
+                    true
+                } else {
+                    after_separator || condition_keyword_before(&out)
+                };
             }
             '(' => {
                 out.push(ch);
@@ -618,7 +647,12 @@ fn strip_comments(input: &str) -> String {
                 at_word_start = false;
                 // Only a `!` at command position is pipeline negation;
                 // ordinary arguments keep the separator state unchanged so
-                // they do not flip how a following `(` is classified.
+                // they do not flip how a following `(` is classified. A
+                // condition-leading keyword (if/elif/while) is command
+                // position even though its word cleared the separator.
+                if !after_separator && condition_keyword_before(&out) {
+                    after_separator = true;
+                }
             }
             _ => {
                 out.push(ch);
