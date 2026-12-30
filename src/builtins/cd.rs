@@ -1,6 +1,7 @@
 use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
 use std::env;
+use std::io::Write;
 
 pub const COMMAND_INFO_CD: CommandInfo = CommandInfo {
     name: "dir.cd",
@@ -17,15 +18,15 @@ pub const COMMAND_INFO_PWD: CommandInfo = CommandInfo {
 };
 
 pub fn pwd_runner(_args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
-    pwd();
-    (ExecutionResult::KeepRunning, 0)
+    let code = pwd();
+    (ExecutionResult::KeepRunning, code)
 }
 
 pub fn cd_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
     match run(args, state) {
         Ok(()) => (ExecutionResult::KeepRunning, 0),
         Err(e) => {
-            eprintln!("cerf: cd: {}", e);
+            errln!("cerf: cd: {}", e);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -107,9 +108,19 @@ pub fn update_pwd(state: &mut ShellState) {
     }
 }
 
-pub fn pwd() {
+pub fn pwd() -> i32 {
     match env::current_dir() {
-        Ok(path) => println!("{}", path.display()),
-        Err(e) => eprintln!("pwd: {}", e),
+        Ok(path) => {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            match writeln!(out, "{}", path.display()).and_then(|()| out.flush()) {
+                Ok(()) => 0,
+                Err(error) => crate::shellio::stdout_exit_for("dir.pwd", &error),
+            }
+        }
+        Err(e) => {
+            errln!("pwd: {}", e);
+            0
+        }
     }
 }

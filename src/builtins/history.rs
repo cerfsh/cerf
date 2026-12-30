@@ -11,22 +11,24 @@ pub const COMMAND_INFO: CommandInfo = CommandInfo {
 
 // We will use standard stdout redirect logic in execution.rs later, but for now we'll match history's previous custom signature minimally
 pub fn history_runner(_args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
-    run(state, None); // Redirs will be handled automatically later
-    (ExecutionResult::KeepRunning, 0)
+    let code = run(state, None); // Redirs will be handled automatically later
+    (ExecutionResult::KeepRunning, code)
 }
 /// Run the `history` builtin.
 ///
 /// Prints all recorded history entries, numbered starting from 1.
-pub fn run(state: &ShellState, stdout_redirect: Option<std::fs::File>) {
+pub fn run(state: &ShellState, stdout_redirect: Option<std::fs::File>) -> i32 {
     let entries = &state.history;
 
     if let Some(mut f) = stdout_redirect {
         for (i, entry) in entries.iter().enumerate() {
             let _ = writeln!(f, "  {}  {}", i + 1, entry);
         }
-    } else {
-        for (i, entry) in entries.iter().enumerate() {
-            println!("  {}  {}", i + 1, entry);
-        }
+        return 0;
     }
+    let mut lines = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        lines.push(format!("  {}  {}", i + 1, entry));
+    }
+    crate::shellio::write_lines("sys.history", &lines)
 }

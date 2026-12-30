@@ -1,5 +1,6 @@
 use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
+use std::io::Write;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "job.kill",
@@ -78,19 +79,41 @@ fn list_signals(args: &[String]) -> i32 {
             .map(|(name, _)| *name)
             .collect::<Vec<_>>()
             .join(" ");
-        println!("{}", names);
-        return 0;
+        let stdout = std::io::stdout();
+        let mut out = stdout.lock();
+        return match writeln!(out, "{}", names).and_then(|()| out.flush()) {
+            Ok(()) => 0,
+            Err(error) => crate::shellio::stdout_exit_for("kill", &error),
+        };
     }
 
     let mut code = 0;
     for arg in args {
         match parse_signal(arg) {
             Some(number) => match signal_name(number) {
-                Some(name) => println!("{}", name),
-                None => println!("{}", number),
+                Some(name) => {
+                    let stdout = std::io::stdout();
+                    let mut out = stdout.lock();
+                    if let Err(error) = writeln!(out, "{}", name)
+                        && error.kind() != std::io::ErrorKind::BrokenPipe
+                    {
+                        crate::shellio::stdout_exit_for("kill", &error);
+                        return 1;
+                    }
+                }
+                None => {
+                    let stdout = std::io::stdout();
+                    let mut out = stdout.lock();
+                    if let Err(error) = writeln!(out, "{}", number)
+                        && error.kind() != std::io::ErrorKind::BrokenPipe
+                    {
+                        crate::shellio::stdout_exit_for("kill", &error);
+                        return 1;
+                    }
+                }
             },
             None => {
-                eprintln!("cerf: kill: {}: invalid signal specification", arg);
+                errln!("cerf: kill: {}: invalid signal specification", arg);
                 code = 1;
             }
         }
@@ -129,7 +152,7 @@ fn parse_options(args: &[String]) -> Result<(i32, usize), String> {
 
 pub fn run(args: &[String], state: &mut ShellState) -> i32 {
     if args.is_empty() {
-        eprintln!("cerf: kill: usage: kill [-s sigspec] pid | jobspec ...");
+        errln!("cerf: kill: usage: kill [-s sigspec] pid | jobspec ...");
         return 1;
     }
 
@@ -140,13 +163,13 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
     let (sig, first_operand) = match parse_options(args) {
         Ok(parsed) => parsed,
         Err(error) => {
-            eprintln!("cerf: kill: {}", error);
+            errln!("cerf: kill: {}", error);
             return 1;
         }
     };
     let targets = &args[first_operand..];
     if targets.is_empty() {
-        eprintln!("cerf: kill: usage: kill [-s sigspec] pid | jobspec ...");
+        errln!("cerf: kill: usage: kill [-s sigspec] pid | jobspec ...");
         return 1;
     }
 
@@ -164,18 +187,18 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
                             pids_to_kill.push(-(job.pgid as i32));
                         }
                         Some(_) => {
-                            eprintln!("cerf: kill: {}: invalid process group", target);
+                            errln!("cerf: kill: {}: invalid process group", target);
                             code = 1;
                             continue;
                         }
                         None => {
-                            eprintln!("cerf: kill: {}: no such job", target);
+                            errln!("cerf: kill: {}: no such job", target);
                             code = 1;
                             continue;
                         }
                     },
                     Err(error) => {
-                        eprintln!("cerf: kill: {}", error);
+                        errln!("cerf: kill: {}", error);
                         code = 1;
                         continue;
                     }
@@ -183,7 +206,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             } else if let Ok(pid) = target.parse::<i32>() {
                 pids_to_kill.push(pid);
             } else {
-                eprintln!(
+                errln!(
                     "cerf: kill: {}: arguments must be process or job IDs",
                     target
                 );
@@ -194,7 +217,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             for pid in pids_to_kill {
                 // SAFETY: plain libc call with a validated signal number.
                 if unsafe { nix::libc::kill(pid, sig) } != 0 {
-                    eprintln!(
+                    errln!(
                         "cerf: kill: ({}) - {}",
                         pid,
                         std::io::Error::last_os_error()
@@ -219,13 +242,13 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
                             pids_to_kill.extend(job.processes.iter().map(|p| p.pid));
                         }
                         None => {
-                            eprintln!("cerf: kill: {}: no such job", target);
+                            errln!("cerf: kill: {}: no such job", target);
                             code = 1;
                             continue;
                         }
                     },
                     Err(error) => {
-                        eprintln!("cerf: kill: {}", error);
+                        errln!("cerf: kill: {}", error);
                         code = 1;
                         continue;
                     }
@@ -233,7 +256,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             } else if let Ok(pid) = target.parse::<u32>() {
                 pids_to_kill.push(pid);
             } else {
-                eprintln!(
+                errln!(
                     "cerf: kill: {}: arguments must be process or job IDs",
                     target
                 );
@@ -269,7 +292,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
                     crate::builtins::kill_cmd::suspend_or_resume_process_win(pid, suspend);
                 }
             } else if sig != 0 {
-                eprintln!(
+                errln!(
                     "cerf: kill: signal {} is not supported on this platform",
                     sig
                 );

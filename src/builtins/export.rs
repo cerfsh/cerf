@@ -30,10 +30,11 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             })
             .collect();
         pairs.sort_by_key(|(k, _)| k.clone());
+        let mut lines = Vec::new();
         for (name, value) in pairs {
-            println!("export {}='{}'", name, value);
+            lines.push(format!("export {}='{}'", name, value));
         }
-        return 0;
+        return crate::shellio::write_lines("export", &lines);
     }
 
     let mut exit_code = 0;
@@ -43,13 +44,13 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             let name = &arg[..eq_pos];
             let value = &arg[eq_pos + 1..];
             if !is_valid_name(name) {
-                eprintln!("cerf: export: '{}': not a valid identifier", arg);
+                errln!("cerf: export: '{}': not a valid identifier", arg);
                 exit_code = 1;
                 continue;
             }
 
             if state.get_var(name).is_some_and(|var| var.readonly) {
-                eprintln!("cerf: export: {}: readonly variable", name);
+                errln!("cerf: export: {}: readonly variable", name);
                 exit_code = 1;
                 continue;
             }
@@ -72,7 +73,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             state.record_env_write(name, state.var_is_local(name), Some(written));
         } else {
             if !is_valid_name(arg) {
-                eprintln!("cerf: export: '{}': not a valid identifier", arg);
+                errln!("cerf: export: '{}': not a valid identifier", arg);
                 exit_code = 1;
                 continue;
             }

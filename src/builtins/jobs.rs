@@ -16,13 +16,14 @@ pub fn jobs_runner(_args: &[String], state: &mut ShellState) -> (ExecutionResult
 pub fn run(state: &ShellState) -> i32 {
     let mut jobs: Vec<_> = state.jobs.iter().collect();
     jobs.sort_by_key(|&(&id, _)| id);
+    let mut lines = Vec::new();
     for (&id, job) in jobs {
         let status_str = match job.state() {
             crate::engine::JobState::Running => "Running",
             crate::engine::JobState::Stopped => "Stopped",
             crate::engine::JobState::Done(_) => "Done",
         };
-        println!("[{}] {}  {}", id, status_str, job.command);
+        lines.push(format!("[{}] {}  {}", id, status_str, job.command));
     }
-    0
+    crate::shellio::write_lines("job.list", &lines)
 }

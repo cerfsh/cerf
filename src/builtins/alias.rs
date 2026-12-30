@@ -1,6 +1,7 @@
 use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
 use std::collections::HashMap;
+use std::io::Write;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "alias.set",
@@ -10,8 +11,8 @@ pub const COMMAND_INFO: CommandInfo = CommandInfo {
 };
 
 pub fn alias_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
-    run(args, &mut state.aliases);
-    (ExecutionResult::KeepRunning, 0)
+    let code = run(args, &mut state.aliases);
+    (ExecutionResult::KeepRunning, code)
 }
 
 /// Run the `alias` builtin.
@@ -21,15 +22,16 @@ pub fn alias_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult
 /// - `alias name`         → print the definition of `name` (error if not set)
 /// - `alias name=value`   → define an alias
 /// - Multiple mixed args are accepted in a single call.
-pub fn run(args: &[String], aliases: &mut HashMap<String, String>) {
+pub fn run(args: &[String], aliases: &mut HashMap<String, String>) -> i32 {
     if args.is_empty() {
         // Print all aliases, sorted for deterministic output.
         let mut pairs: Vec<(&String, &String)> = aliases.iter().collect();
         pairs.sort_by_key(|(k, _)| k.as_str());
+        let mut lines = Vec::new();
         for (name, value) in pairs {
-            println!("alias {}='{}'", name, value);
+            lines.push(format!("alias {}='{}'", name, value));
         }
-        return;
+        return crate::shellio::write_lines("alias", &lines);
     }
 
     for arg in args {
@@ -38,9 +40,9 @@ pub fn run(args: &[String], aliases: &mut HashMap<String, String>) {
             let name = arg[..eq_pos].to_string();
             let value = arg[eq_pos + 1..].to_string();
             if name.is_empty() {
-                eprintln!("cerf: alias.set: '{}': invalid alias name", arg);
+                errln!("cerf: alias.set: '{}': invalid alias name", arg);
             } else if crate::builtins::registry::find_command(&name).is_some() {
-                eprintln!(
+                errln!(
                     "cerf: alias.set: '{}': cannot override builtin command",
                     name
                 );
@@ -50,9 +52,16 @@ pub fn run(args: &[String], aliases: &mut HashMap<String, String>) {
         } else {
             // Query: print the existing definition or report an error.
             match aliases.get(arg.as_str()) {
-                Some(value) => println!("alias {}='{}'", arg, value),
-                None => eprintln!("cerf: alias.set: {}: not found", arg),
+                Some(value) => {
+                    let stdout = std::io::stdout();
+                    let mut out = stdout.lock();
+                    if let Err(error) = writeln!(out, "alias {}='{}'", arg, value) {
+                        return crate::shellio::stdout_exit_for("alias", &error);
+                    }
+                }
+                None => errln!("cerf: alias.set: {}: not found", arg),
             }
         }
     }
+    0
 }

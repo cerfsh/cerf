@@ -1,7 +1,7 @@
 use crate::builtins::registry::CommandInfo;
 use crate::builtins::stdin::Stdin;
 use crate::engine::state::{ExecutionResult, ShellState};
-use std::io::{self, Write};
+use std::io::Write;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "io.read",
@@ -15,7 +15,7 @@ pub fn read_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult,
         Ok(()) => (ExecutionResult::KeepRunning, 0),
         Err(e) => {
             if !e.is_empty() {
-                eprintln!("cerf: read: {}", e);
+                errln!("cerf: read: {}", e);
             }
             (ExecutionResult::KeepRunning, 1)
         }
@@ -54,8 +54,10 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
     }
 
     if let Some(p) = prompt {
-        print!("{}", p);
-        let _ = io::stdout().flush();
+        let stdout = std::io::stdout();
+        let mut out = stdout.lock();
+        let _ = std::io::Write::write_all(&mut out, p.as_bytes());
+        let _ = out.flush();
     }
 
     // Read through the descriptor one line at a time without buffering
