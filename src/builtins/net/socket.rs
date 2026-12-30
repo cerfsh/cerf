@@ -81,8 +81,8 @@ fn run_socket(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     let options = match parse_args(args) {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("net.socket: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.socket: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -101,7 +101,7 @@ fn run_socket(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
             (ExecutionResult::KeepRunning, 0)
         }
         Err(error) => {
-            eprintln!("net.socket: {}", error);
+            errln!("net.socket: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -112,7 +112,7 @@ async fn run_tcp(options: &SocketOptions) -> Result<(), io::Error> {
         .await
         .map_err(io::Error::other)?;
     if let Ok(address) = stream.peer_addr() {
-        eprintln!("net.socket: connected to {}", address);
+        errln!("net.socket: connected to {}", address);
     }
 
     stream::bridge_tcp(stream, tokio::io::stdin(), tokio::io::stdout())
@@ -132,7 +132,7 @@ async fn run_udp(options: &SocketOptions) -> Result<(), io::Error> {
     };
     let socket = UdpSocket::bind(bind_address).await?;
     socket.connect(target).await?;
-    eprintln!("net.socket: connected to {}", target);
+    errln!("net.socket: connected to {}", target);
 
     let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();

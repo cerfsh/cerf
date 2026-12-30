@@ -70,8 +70,8 @@ fn run_wfp(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     let options = match parse_args(args) {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("net.wfp: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.wfp: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -79,7 +79,7 @@ fn run_wfp(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     match runtime::block_on(wait_for_port(&options)) {
         Ok(()) => (ExecutionResult::KeepRunning, 0),
         Err(error) => {
-            eprintln!("net.wfp: {}", error);
+            errln!("net.wfp: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }

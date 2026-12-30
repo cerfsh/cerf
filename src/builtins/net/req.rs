@@ -262,8 +262,8 @@ fn run_req(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     let options = match parse_args(args) {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("net.req: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.req: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -272,7 +272,7 @@ fn run_req(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
         Ok(()) => (ExecutionResult::KeepRunning, 0),
         Err(OutputError::BrokenPipe) => (ExecutionResult::KeepRunning, 0),
         Err(OutputError::Message(message)) => {
-            eprintln!("net.req: {}", message);
+            errln!("net.req: {}", message);
             (ExecutionResult::KeepRunning, 1)
         }
     }
