@@ -477,13 +477,44 @@ fn strip_comments(input: &str) -> String {
     // True until a non-delimiter character is emitted; comments may only
     // start at a word boundary.
     let mut at_word_start = true;
+    // Plain `(` groups: true when the open paren is command syntax rather
+    // than a literal word character, so its close still starts a word.
+    let mut paren_groups: Vec<bool> = Vec::new();
+    let mut brace_groups: Vec<bool> = Vec::new();
+    // `${` / `$(` expansions: their closing brace or paren continues the word.
+    let mut dollar_braces = 0usize;
+    let mut dollar_parens = 0usize;
+    // True right after a command separator, where `(` opens a subshell.
+    let mut after_separator = true;
 
     while let Some(ch) = chars.next() {
         if escaped {
             out.push(ch);
             escaped = false;
             at_word_start = false;
+            after_separator = false;
             continue;
+        }
+
+        if !in_single && ch == '$' {
+            if chars.peek() == Some(&'{') {
+                dollar_braces += 1;
+                out.push('$');
+                out.push('{');
+                chars.next();
+                at_word_start = false;
+                after_separator = false;
+                continue;
+            }
+            if chars.peek() == Some(&'(') {
+                dollar_parens += 1;
+                out.push('$');
+                out.push('(');
+                chars.next();
+                at_word_start = false;
+                after_separator = false;
+                continue;
+            }
         }
 
         match ch {
@@ -495,11 +526,13 @@ fn strip_comments(input: &str) -> String {
                 in_single = !in_single;
                 out.push(ch);
                 at_word_start = false;
+                after_separator = false;
             }
             '"' if !in_single => {
                 in_double = !in_double;
                 out.push(ch);
                 at_word_start = false;
+                after_separator = false;
             }
             '#' if !in_single && !in_double && at_word_start => {
                 // Drop the comment through the end of the line, but keep the
@@ -511,14 +544,49 @@ fn strip_comments(input: &str) -> String {
                     }
                 }
                 at_word_start = true;
+                after_separator = true;
             }
-            '\n' | ' ' | '\t' | '\r' | ';' | '&' | '|' | '(' | ')' | '{' | '}' => {
+            '\n' | ' ' | '\t' | '\r' | ';' | '&' | '|' => {
                 out.push(ch);
                 at_word_start = true;
+                after_separator = matches!(ch, '\n' | ';' | '&' | '|');
+            }
+            '(' => {
+                out.push(ch);
+                paren_groups.push(after_separator && at_word_start);
+                at_word_start = true;
+                after_separator = false;
+            }
+            ')' => {
+                out.push(ch);
+                if dollar_parens > 0 {
+                    dollar_parens -= 1;
+                    at_word_start = false;
+                } else if let Some(syntax) = paren_groups.pop() {
+                    at_word_start = syntax;
+                }
+                after_separator = false;
+            }
+            '{' => {
+                out.push(ch);
+                brace_groups.push(at_word_start);
+                at_word_start = true;
+                after_separator = false;
+            }
+            '}' => {
+                out.push(ch);
+                if dollar_braces > 0 {
+                    dollar_braces -= 1;
+                    at_word_start = false;
+                } else if let Some(syntax) = brace_groups.pop() {
+                    at_word_start = syntax;
+                }
+                after_separator = false;
             }
             _ => {
                 out.push(ch);
                 at_word_start = false;
+                after_separator = false;
             }
         }
     }
