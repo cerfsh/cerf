@@ -3860,6 +3860,44 @@ fn a_hash_after_a_closing_brace_or_paren_continues_the_word() {
 }
 
 #[test]
+fn standalone_assignments_reject_invalid_identifiers() {
+    let positional = cerf()
+        .args(["-c", "1=oops; io.echo \"[$1]\""])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&positional.stdout), "[]\n");
+    assert!(
+        String::from_utf8_lossy(&positional.stderr).contains("not a valid identifier"),
+        "{positional:?}"
+    );
+
+    let dashed = cerf()
+        .args(["-c", "x-y=3; set"])
+        .output()
+        .expect("run cerf");
+    assert!(
+        String::from_utf8_lossy(&dashed.stderr).contains("not a valid identifier"),
+        "{dashed:?}"
+    );
+    assert!(!String::from_utf8_lossy(&dashed.stdout).contains("x-y=3"));
+
+    let standalone = cerf().args(["-c", "x-y=3"]).output().expect("run cerf");
+    assert_eq!(standalone.status.code(), Some(1), "{standalone:?}");
+    assert!(
+        String::from_utf8_lossy(&standalone.stderr).contains("not a valid identifier"),
+        "{standalone:?}"
+    );
+
+    // A valid assignment still applies.
+    let valid = cerf()
+        .args(["-c", "OKVAR=ok; io.echo $OKVAR"])
+        .output()
+        .expect("run cerf");
+    assert_eq!(String::from_utf8_lossy(&valid.stdout), "ok\n");
+    assert_eq!(valid.status.code(), Some(0), "{valid:?}");
+}
+
+#[test]
 fn background_blocks_and_pipeline_functions_inherit_unexported_state() {
     let background = cerf()
         .args([
