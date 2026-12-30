@@ -470,8 +470,10 @@ fn validate_unsupported_syntax(input: &str) -> Result<(), String> {
 /// (`foo#bar`) or inside quotes stays literal.
 /// True when the word ending just before horizontal whitespace is an
 /// if/elif/while condition keyword at command position, so a following `!`
-/// negates the condition's pipeline.
-fn condition_keyword_before(out: &str) -> bool {
+/// negates the condition's pipeline. The keyword must start a token, and a
+/// preceding closer only counts when it closed syntax rather than sitting
+/// literal mid-word.
+fn condition_keyword_before(out: &str, close_syntax: bool, open_syntax: bool) -> bool {
     let bytes = out.as_bytes();
     let mut i = bytes.len();
     while i > 0 && matches!(bytes[i - 1], b' ' | b'\t' | b'\r') {
@@ -485,14 +487,22 @@ fn condition_keyword_before(out: &str) -> bool {
     if !matches!(word, "if" | "elif" | "while") {
         return false;
     }
+    let word_start = i;
     while i > 0 && matches!(bytes[i - 1], b' ' | b'\t' | b'\r') {
         i -= 1;
     }
-    i == 0
-        || matches!(
-            bytes[i - 1],
-            b';' | b'&' | b'|' | b'\n' | b'(' | b'{' | b'}' | b')'
-        )
+    if i == 0 {
+        return true;
+    }
+    let predecessor = bytes[i - 1];
+    let spaced = i < word_start;
+    match predecessor {
+        b';' | b'&' | b'|' | b'\n' => true,
+        b'{' => spaced && open_syntax,
+        b'(' => false,
+        b')' | b'}' => spaced && close_syntax,
+        _ => false,
+    }
 }
 
 fn strip_comments(input: &str) -> String {
@@ -511,6 +521,14 @@ fn strip_comments(input: &str) -> String {
     let mut brace_frames: Vec<(bool, bool)> = Vec::new();
     // True right after a command separator, where `(` opens a subshell.
     let mut after_separator = true;
+    // True when the previous emitted character was part of a word, so the
+    // keyword lookup runs once on the word-to-whitespace transition.
+    let mut last_word_char = false;
+    // True when the most recent unquoted close was syntax, so a spaced
+    // closer before a condition keyword still marks command position.
+    let mut close_syntax = false;
+    // True when the most recent unquoted `{` opened syntax (a block body).
+    let mut open_syntax = false;
 
     while let Some(ch) = chars.next() {
         if escaped {
@@ -581,10 +599,14 @@ fn strip_comments(input: &str) -> String {
             ' ' | '\t' | '\r' | ';' | '&' | '|' => {
                 out.push(ch);
                 at_word_start = true;
+                let from_word = last_word_char;
+                last_word_char = false;
                 after_separator = if matches!(ch, ';' | '&' | '|') {
                     true
+                } else if from_word {
+                    after_separator || condition_keyword_before(&out, close_syntax, open_syntax)
                 } else {
-                    after_separator || condition_keyword_before(&out)
+                    after_separator
                 };
             }
             '(' => {
@@ -607,13 +629,16 @@ fn strip_comments(input: &str) -> String {
                 if (in_single || in_double) && !top_dollar {
                     at_word_start = false;
                     after_separator = false;
+                    close_syntax = false;
                 } else if let Some((dollar, syntax)) = paren_frames.pop() {
                     // A substitution close continues the outer word; a plain
                     // group restores whether its open was command syntax.
                     at_word_start = if dollar { false } else { syntax };
                     after_separator = false;
+                    close_syntax = !dollar && syntax;
                 } else {
                     after_separator = false;
+                    close_syntax = false;
                 }
             }
             '{' => {
@@ -621,12 +646,14 @@ fn strip_comments(input: &str) -> String {
                 if in_single || in_double {
                     at_word_start = false;
                     after_separator = false;
+                    open_syntax = false;
                 } else {
                     let word_flag = at_word_start;
                     brace_frames.push((false, word_flag));
                     at_word_start = true;
                     // A block body starts a fresh command list.
                     after_separator = word_flag;
+                    open_syntax = word_flag;
                 }
             }
             '}' => {
@@ -635,11 +662,17 @@ fn strip_comments(input: &str) -> String {
                 if (in_single || in_double) && !top_dollar {
                     at_word_start = false;
                     after_separator = false;
+                    close_syntax = false;
+                    open_syntax = false;
                 } else if let Some((dollar, word_flag)) = brace_frames.pop() {
                     at_word_start = if dollar { false } else { word_flag };
                     after_separator = false;
+                    close_syntax = !dollar && word_flag;
+                    open_syntax = false;
                 } else {
                     after_separator = false;
+                    close_syntax = false;
+                    open_syntax = false;
                 }
             }
             '!' if at_word_start && !in_single && !in_double => {
@@ -650,7 +683,7 @@ fn strip_comments(input: &str) -> String {
                 // they do not flip how a following `(` is classified. A
                 // condition-leading keyword (if/elif/while) is command
                 // position even though its word cleared the separator.
-                if !after_separator && condition_keyword_before(&out) {
+                if !after_separator && condition_keyword_before(&out, close_syntax, open_syntax) {
                     after_separator = true;
                 }
             }
@@ -658,6 +691,7 @@ fn strip_comments(input: &str) -> String {
                 out.push(ch);
                 at_word_start = false;
                 after_separator = false;
+                last_word_char = true;
             }
         }
     }
