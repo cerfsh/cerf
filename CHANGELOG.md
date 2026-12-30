@@ -65,8 +65,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   environment name.
 - `unset` of a variable that exists globally records a non-local removal as
   well, so a stale earlier export cannot be reapplied after the global is
-  gone, and the write log checkpoints around rolled-back prefix assignments
-  so temporary exports are not treated as persistent.
+  gone. Prefix-assignment rollback now skips builtins without prefix
+  assignments and removes only write-log entries for restored prefix names,
+  so persistent builtin writes such as `export P=new` survive to the scope
+  restore.
 - A NUL-valued exported local keeps the inherited mapping for children
   launched inside the call instead of exposing the global export, while NUL
   environment values are still rejected.
