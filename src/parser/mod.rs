@@ -565,9 +565,11 @@ fn strip_comments(input: &str) -> String {
                     at_word_start = false;
                     after_separator = false;
                 } else {
-                    paren_frames.push((false, after_separator && at_word_start));
+                    let syntax = after_separator && at_word_start;
+                    paren_frames.push((false, syntax));
                     at_word_start = true;
-                    after_separator = false;
+                    // A command subshell body starts a fresh command list.
+                    after_separator = syntax;
                 }
             }
             ')' => {
@@ -591,9 +593,11 @@ fn strip_comments(input: &str) -> String {
                     at_word_start = false;
                     after_separator = false;
                 } else {
-                    brace_frames.push((false, at_word_start));
+                    let word_flag = at_word_start;
+                    brace_frames.push((false, word_flag));
                     at_word_start = true;
-                    after_separator = false;
+                    // A block body starts a fresh command list.
+                    after_separator = word_flag;
                 }
             }
             '}' => {
@@ -612,9 +616,9 @@ fn strip_comments(input: &str) -> String {
             '!' if at_word_start && !in_single && !in_double => {
                 out.push(ch);
                 at_word_start = false;
-                // The negation prefix starts a command, so a following `(`
-                // is subshell syntax and its close still starts a word.
-                after_separator = true;
+                // Only a `!` at command position is pipeline negation;
+                // ordinary arguments keep the separator state unchanged so
+                // they do not flip how a following `(` is classified.
             }
             _ => {
                 out.push(ch);
