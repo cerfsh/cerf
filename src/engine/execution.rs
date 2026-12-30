@@ -1040,6 +1040,13 @@ fn execute_simple(
 
         // In-process builtins run with their prefix assignments applied to
         // both shell state and the environment, then everything is restored.
+        // Writes made while the prefix assignments are active roll back with
+        // them, so checkpoint the write log and truncate it after the restore.
+        let log_mark = state
+            .local_env_writes
+            .last()
+            .map(|top| top.len())
+            .unwrap_or(0);
         let saved = match apply_scoped_assignments(state, &assignments) {
             Ok(saved) => saved,
             Err(error) => {
@@ -1049,6 +1056,9 @@ fn execute_simple(
         };
         let result = (cmd_info.run)(&args, state);
         restore_scoped_assignments(state, saved);
+        if let Some(top) = state.local_env_writes.last_mut() {
+            top.truncate(log_mark);
+        }
         result
     } else {
         let resolved = find_executable(&name).unwrap_or_else(|| expand_home(&name));

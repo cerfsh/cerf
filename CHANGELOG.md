@@ -63,6 +63,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   after `Path=new` persisted a global export, and later local writes cannot
   leak their value to pipeline children. The write log coalesces per
   environment name.
+- `unset` of a variable that exists globally records a non-local removal as
+  well, so a stale earlier export cannot be reapplied after the global is
+  gone, and the write log checkpoints around rolled-back prefix assignments
+  so temporary exports are not treated as persistent.
 - A NUL-valued exported local keeps the inherited mapping for children
   launched inside the call instead of exposing the global export, while NUL
   environment values are still rejected.

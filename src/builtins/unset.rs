@@ -42,8 +42,13 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
         // It also removes it from the environment and any local scope. An
         // unset of a local variable touches the environment, so record it for
         // the scope-pop restore.
-        if state.var_is_local(arg) || state.variables.contains_key(arg) {
-            state.record_env_write(arg, state.var_is_local(arg), None);
+        let is_local = state.var_is_local(arg);
+        let has_global = state.variables.contains_key(arg);
+        if is_local {
+            state.record_env_write(arg, true, None);
+        }
+        if has_global {
+            state.record_env_write(arg, false, None);
         }
         state.variables.remove(arg);
         for scope in &mut state.scopes {
