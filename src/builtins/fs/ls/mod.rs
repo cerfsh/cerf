@@ -374,6 +374,24 @@ mod tests {
     }
 
     #[test]
+    fn test_ls_long_format_total() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("test.txt"), [0; 1024]).unwrap();
+
+        for (flag, expected) in [("-lh", "total 1.0K"), ("-l", "total 2")] {
+            let args = vec![flag.to_string(), dir.path().to_string_lossy().into_owned()];
+            let mut state = ShellState::new();
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let (_, code) = runner_inner(&args, &mut state, &mut stdout, &mut stderr);
+
+            assert_eq!(code, 0);
+            let output = String::from_utf8(stdout).unwrap();
+            assert_eq!(output.lines().next(), Some(expected));
+        }
+    }
+
+    #[test]
     fn test_ls_multiple_targets() {
         let dir1 = tempdir().unwrap();
         let dir2 = tempdir().unwrap();

@@ -111,11 +111,7 @@ pub fn display_long<W: std::io::Write>(
     if show_total && !infos.is_empty() {
         if human_readable {
             let total_bytes = total_blocks * 512;
-            let _ = writeln!(
-                stdout,
-                "total {:?}",
-                format_size(total_bytes, true).replace("\"", "")
-            );
+            let _ = writeln!(stdout, "total {}", format_size(total_bytes, true));
         } else {
             let _ = writeln!(stdout, "total {}", total_blocks);
         }
