@@ -38,8 +38,11 @@ pub fn umask_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResul
         if args.is_empty() {
             let stdout = std::io::stdout();
             let mut out = stdout.lock();
-            if writeln!(out, "0000").is_err() {
-                // Stub for Windows
+            if let Err(error) = writeln!(out, "0000") {
+                return (
+                    ExecutionResult::KeepRunning,
+                    crate::shellio::stdout_exit_for("sys.umask", &error),
+                );
             }
         }
         (ExecutionResult::KeepRunning, 0)
