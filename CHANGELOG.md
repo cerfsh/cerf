@@ -14,9 +14,34 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-31
+
 ### Fixed
 
 - Write failures no longer panic the shell: every stdout print in a builtin reports `cerf: NAME: write error: ...` and exits non-zero (a closed pipe on stdout stays success), job notifications ignore write failures instead of aborting, and diagnostics that cannot reach stderr are dropped silently, so a broken pipe, a full device, or a closed descriptor can no longer kill the shell or abort it in release builds.
+- `fs.cp` and `fs.mv` now accept multiple source operands, require the last
+  operand to be an existing directory, and copy or move each source into it
+  preserving its filename; a single source into an existing directory also
+  works instead of replacing the directory, and invalid multi-source forms are
+  rejected instead of silently overwriting data (#117).
+- `cd` updates and exports `OLDPWD` on every successful directory change,
+  `pushd` and `popd` keep it in sync, and `cd -` reads `$OLDPWD` before
+  falling back to the internal previous directory. A non-UTF-8 previous path
+  is used exactly, and a readonly `OLDPWD` is left untouched (#118).
+- `printf` writes numeric escapes in its format and `%b` operands as raw
+  bytes, including individual bytes of a UTF-8 sequence, while preserving
+  width, precision, format reuse, and `\c` stop handling (#120).
+- A command may follow a block closed by `}` on its own line in `-c` and
+  sourced scripts, and `#` glued to a closing `}`, `(`, or `)` that ends a
+  word stays literal instead of starting a comment, including around
+  `${...}`, `$(...)`, subshells, condition keywords, and `!` negation (#121).
+- Standalone assignments validate variable names, so `x-y=3` and `1=oops`
+  report `not a valid identifier` instead of silently assigning invalid names
+  or clobbering positional parameters (#121).
+- `ls -lh` prints its human-readable total without surrounding quotes
+  (`total 1.0K` instead of `total "1.0K"`) (#123).
+- The `sys.which` test module compiles on non-Unix platforms by gating its
+  Unix-only import.
 - Plain assignments, `for` loop variables, and `io.read` now keep the export
   attribute of the variable they replace. Exported variables stay in sync with
   the process environment across repeated assignments; previously the attribute
@@ -504,7 +529,8 @@ tracked in detail.
   brace-style control flow, functions, variables, aliases, globbing, history,
   job control, and Windows/Unix support.
 
-[Unreleased]: https://github.com/cerfsh/cerf/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/cerfsh/cerf/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/cerfsh/cerf/releases/tag/v0.7.1
 [0.7.0]: https://github.com/cerfsh/cerf/releases/tag/v0.7.0
 [0.6.0]: https://github.com/cerfsh/cerf/releases/tag/v0.6.0
 [0.5.0]: https://github.com/cerfsh/cerf/releases/tag/v0.5.0

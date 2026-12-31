@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "cerf"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "axum",
  "chrono",
