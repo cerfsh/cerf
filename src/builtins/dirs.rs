@@ -128,26 +128,29 @@ pub fn run_dirs(name: &str, state: &ShellState, stdout_redirect: Option<std::fs:
     let Ok(current) = env::current_dir() else {
         return 0;
     };
-    if let Some(mut f) = stdout_redirect {
-        let _ = write!(f, "{}", current.display());
-        for dir in state.dir_stack.iter().rev() {
-            let _ = write!(f, " {}", dir.display());
+    let result = match stdout_redirect {
+        Some(mut f) => write_dirs(&mut f, &current, state),
+        None => {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            write_dirs(&mut out, &current, state)
         }
-        let _ = writeln!(f);
-        return 0;
-    }
-    let stdout = std::io::stdout();
-    let mut out = stdout.lock();
-    let result: Result<(), std::io::Error> = (|| {
-        write!(out, "{}", current.display())?;
-        for dir in state.dir_stack.iter().rev() {
-            write!(out, " {}", dir.display())?;
-        }
-        writeln!(out)?;
-        out.flush()
-    })();
+    };
     match result {
         Ok(()) => 0,
         Err(error) => crate::shellio::stdout_exit_for(name, &error),
     }
+}
+
+fn write_dirs(
+    out: &mut impl Write,
+    current: &std::path::Path,
+    state: &ShellState,
+) -> std::io::Result<()> {
+    write!(out, "{}", current.display())?;
+    for dir in state.dir_stack.iter().rev() {
+        write!(out, " {}", dir.display())?;
+    }
+    writeln!(out)?;
+    out.flush()
 }
