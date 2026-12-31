@@ -26,9 +26,15 @@ pub fn run(state: &ShellState, stdout_redirect: Option<std::fs::File>) -> i32 {
         }
         return 0;
     }
-    let mut lines = Vec::new();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
     for (i, entry) in entries.iter().enumerate() {
-        lines.push(format!("  {}  {}", i + 1, entry));
+        if let Err(error) = writeln!(out, "  {}  {}", i + 1, entry) {
+            return crate::shellio::stdout_exit_for("sys.history", &error);
+        }
     }
-    crate::shellio::write_lines("sys.history", &lines)
+    if let Err(error) = out.flush() {
+        return crate::shellio::stdout_exit_for("sys.history", &error);
+    }
+    0
 }
