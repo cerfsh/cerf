@@ -56,8 +56,12 @@ pub fn run(args: &[String], state: &mut ShellState) -> Result<(), String> {
     if let Some(p) = prompt {
         let stdout = std::io::stdout();
         let mut out = stdout.lock();
-        let _ = std::io::Write::write_all(&mut out, p.as_bytes());
-        let _ = out.flush();
+        let result = std::io::Write::write_all(&mut out, p.as_bytes()).and_then(|()| out.flush());
+        if let Err(error) = result
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            return Err(format!("write error: {}", error));
+        }
     }
 
     // Read through the descriptor one line at a time without buffering
