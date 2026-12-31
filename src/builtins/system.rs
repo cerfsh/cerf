@@ -31,8 +31,8 @@ pub const COMMAND_INFO_CLEAR: CommandInfo = CommandInfo {
 };
 
 pub fn clear_runner(_args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
-    clear();
-    (ExecutionResult::KeepRunning, 0)
+    let code = clear();
+    (ExecutionResult::KeepRunning, code)
 }
 
 pub const COMMAND_INFO_EXEC: CommandInfo = CommandInfo {
@@ -344,12 +344,17 @@ use std::process::Command;
 
 use crate::engine::path::{expand_home, find_executable};
 
-pub fn clear() {
+pub fn clear() -> i32 {
     use std::io::Write;
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
-    let _ = out.write_all(b"\x1B[2J\x1B[3J\x1B[H");
-    let _ = out.flush();
+    let result = out
+        .write_all(b"\x1B[2J\x1B[3J\x1B[H")
+        .and_then(|()| out.flush());
+    match result {
+        Ok(()) => 0,
+        Err(error) => crate::shellio::stdout_exit_for("sys.clear", &error),
+    }
 }
 
 /// Run the `exec` built-in.
