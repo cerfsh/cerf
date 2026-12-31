@@ -1,6 +1,7 @@
 use crate::builtins::net::client::{self, IpFamily};
 use crate::builtins::net::runtime;
 use crate::engine::{ExecutionResult, ShellState};
+use std::io::Write;
 
 pub const COMMAND_INFO: crate::builtins::registry::CommandInfo =
     crate::builtins::registry::CommandInfo {
@@ -29,19 +30,26 @@ fn run_ip(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     let family = match parse_family(args) {
         Ok(family) => family,
         Err(error) => {
-            eprintln!("net.ip: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.ip: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
 
     match runtime::block_on(client::public_ip(family)) {
         Ok(address) => {
-            println!("{}", address);
-            (ExecutionResult::KeepRunning, 0)
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            match writeln!(out, "{}", address) {
+                Ok(()) => (ExecutionResult::KeepRunning, 0),
+                Err(error) => (
+                    ExecutionResult::KeepRunning,
+                    crate::shellio::stdout_exit_for("net.ip", &error),
+                ),
+            }
         }
         Err(error) => {
-            eprintln!("net.ip: {}", error);
+            errln!("net.ip: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }

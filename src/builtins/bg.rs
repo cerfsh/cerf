@@ -1,5 +1,6 @@
 use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
+use std::io::Write;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "job.bg",
@@ -24,7 +25,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
     } else if let Ok(id) = crate::engine::job_control::resolve_job_specifier(&args[0], state) {
         job_id = Some(id);
     } else {
-        eprintln!(
+        errln!(
             "cerf: bg: {}",
             crate::engine::job_control::resolve_job_specifier(&args[0], state).unwrap_err()
         );
@@ -33,7 +34,15 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
 
     if let Some(id) = job_id {
         if let Some(job) = state.jobs.get_mut(&id) {
-            println!("[{}] {}", id, job.command);
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            let mut write_failed = false;
+            if let Err(error) = writeln!(out, "[{}] {}", id, job.command)
+                && error.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                crate::shellio::stdout_exit_for("job.bg", &error);
+                write_failed = true;
+            }
             crate::engine::job_control::resume_job(job);
 
             #[cfg(unix)]
@@ -54,13 +63,13 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             }
 
             crate::engine::job_control::set_current_job(state, id);
-            0
+            if write_failed { 1 } else { 0 }
         } else {
-            eprintln!("cerf: bg: %{}: no such job", id);
+            errln!("cerf: bg: %{}: no such job", id);
             1
         }
     } else {
-        eprintln!("cerf: bg: current: no such job");
+        errln!("cerf: bg: current: no such job");
         1
     }
 }

@@ -13,9 +13,9 @@ pub const COMMAND_INFO_PUSHD: CommandInfo = CommandInfo {
 
 pub fn pushd_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
     match pushd(args, state, None) {
-        Ok(()) => (ExecutionResult::KeepRunning, 0),
+        Ok(code) => (ExecutionResult::KeepRunning, code),
         Err(e) => {
-            eprintln!("cerf: {}", e);
+            errln!("cerf: {}", e);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -30,9 +30,9 @@ pub const COMMAND_INFO_POPD: CommandInfo = CommandInfo {
 
 pub fn popd_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
     match popd(args, state, None) {
-        Ok(()) => (ExecutionResult::KeepRunning, 0),
+        Ok(code) => (ExecutionResult::KeepRunning, code),
         Err(e) => {
-            eprintln!("cerf: {}", e);
+            errln!("cerf: {}", e);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -46,15 +46,15 @@ pub const COMMAND_INFO_DIRS: CommandInfo = CommandInfo {
 };
 
 pub fn dirs_runner(_args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
-    run_dirs(state, None);
-    (ExecutionResult::KeepRunning, 0)
+    let code = run_dirs("dir.dirs", state, None);
+    (ExecutionResult::KeepRunning, code)
 }
 
 pub fn pushd(
     args: &[String],
     state: &mut ShellState,
     stdout_redirect: Option<std::fs::File>,
-) -> Result<(), String> {
+) -> Result<i32, String> {
     let current = env::current_dir().map_err(|e| e.to_string())?;
 
     if args.is_empty() {
@@ -76,8 +76,8 @@ pub fn pushd(
         state.dir_stack.push(current);
 
         crate::builtins::cd::update_pwd(state);
-        run_dirs(state, stdout_redirect);
-        return Ok(());
+        let code = run_dirs("dir.pushd", state, stdout_redirect);
+        return Ok(code);
     }
 
     let target = crate::engine::expand_home(&args[0]);
@@ -93,15 +93,15 @@ pub fn pushd(
     state.dir_stack.push(current);
 
     crate::builtins::cd::update_pwd(state);
-    run_dirs(state, stdout_redirect);
-    Ok(())
+    let code = run_dirs("dir.pushd", state, stdout_redirect);
+    Ok(code)
 }
 
 pub fn popd(
     _args: &[String],
     state: &mut ShellState,
     stdout_redirect: Option<std::fs::File>,
-) -> Result<(), String> {
+) -> Result<i32, String> {
     if state.dir_stack.is_empty() {
         return Err("popd: directory stack empty".to_string());
     }
@@ -120,24 +120,37 @@ pub fn popd(
     crate::builtins::cd::update_oldpwd(state, &current);
 
     crate::builtins::cd::update_pwd(state);
-    run_dirs(state, stdout_redirect);
-    Ok(())
+    let code = run_dirs("dir.popd", state, stdout_redirect);
+    Ok(code)
 }
 
-pub fn run_dirs(state: &ShellState, stdout_redirect: Option<std::fs::File>) {
-    if let Ok(current) = env::current_dir() {
-        if let Some(mut f) = stdout_redirect {
-            let _ = write!(f, "{}", current.display());
-            for dir in state.dir_stack.iter().rev() {
-                let _ = write!(f, " {}", dir.display());
-            }
-            let _ = writeln!(f);
-        } else {
-            print!("{}", current.display());
-            for dir in state.dir_stack.iter().rev() {
-                print!(" {}", dir.display());
-            }
-            println!();
+pub fn run_dirs(name: &str, state: &ShellState, stdout_redirect: Option<std::fs::File>) -> i32 {
+    let Ok(current) = env::current_dir() else {
+        return 0;
+    };
+    let result = match stdout_redirect {
+        Some(mut f) => write_dirs(&mut f, &current, state),
+        None => {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            write_dirs(&mut out, &current, state)
         }
+    };
+    match result {
+        Ok(()) => 0,
+        Err(error) => crate::shellio::stdout_exit_for(name, &error),
     }
+}
+
+fn write_dirs(
+    out: &mut impl Write,
+    current: &std::path::Path,
+    state: &ShellState,
+) -> std::io::Result<()> {
+    write!(out, "{}", current.display())?;
+    for dir in state.dir_stack.iter().rev() {
+        write!(out, " {}", dir.display())?;
+    }
+    writeln!(out)?;
+    out.flush()
 }

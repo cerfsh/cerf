@@ -36,10 +36,11 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             .map(|(k, v)| (k, v.value.as_string()))
             .collect();
         pairs.sort_by_key(|(k, _)| (*k).clone());
+        let mut lines = Vec::new();
         for (name, value) in pairs {
-            println!("{}={}", name, shell_quote(&value));
+            lines.push(format!("{}={}", name, shell_quote(&value)));
         }
-        return 0;
+        return crate::shellio::write_lines("set", &lines);
     }
 
     let mut i = 0;
@@ -57,30 +58,28 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
             if i + 1 < args.len() {
                 let opt_name = &args[i + 1];
                 if let Err(msg) = set_option_by_name(opt_name, true, state) {
-                    eprintln!("cerf: set: {}", msg);
+                    errln!("cerf: set: {}", msg);
                     return 1;
                 }
                 i += 2;
                 continue;
             } else {
                 // `-o` with no argument → print option table (human-readable).
-                print_options_table(state);
-                return 0;
+                return print_options_table(state);
             }
         }
         if arg == "+o" {
             if i + 1 < args.len() {
                 let opt_name = &args[i + 1];
                 if let Err(msg) = set_option_by_name(opt_name, false, state) {
-                    eprintln!("cerf: set: {}", msg);
+                    errln!("cerf: set: {}", msg);
                     return 1;
                 }
                 i += 2;
                 continue;
             } else {
                 // `+o` with no argument → print as re-inputtable commands.
-                print_options_commands(state);
-                return 0;
+                return print_options_commands(state);
             }
         }
 
@@ -88,7 +87,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
         if arg.starts_with('-') && arg.len() > 1 && arg.as_bytes()[1] != b'-' {
             for ch in arg[1..].chars() {
                 if let Err(msg) = set_option_by_char(ch, true, state) {
-                    eprintln!("cerf: set: {}", msg);
+                    errln!("cerf: set: {}", msg);
                     return 1;
                 }
             }
@@ -98,7 +97,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
         if arg.starts_with('+') && arg.len() > 1 {
             for ch in arg[1..].chars() {
                 if let Err(msg) = set_option_by_char(ch, false, state) {
-                    eprintln!("cerf: set: {}", msg);
+                    errln!("cerf: set: {}", msg);
                     return 1;
                 }
             }
@@ -150,26 +149,30 @@ fn set_option_by_name(name: &str, enable: bool, state: &mut ShellState) -> Resul
 }
 
 /// Print a human-readable table of all shell options.
-fn print_options_table(state: &ShellState) {
+fn print_options_table(state: &ShellState) -> i32 {
+    let mut lines = Vec::new();
     for name in option_names() {
         let status = if state.set_options.contains(*name) {
             "on"
         } else {
             "off"
         };
-        println!("{:<15} {}", name, status);
+        lines.push(format!("{:<15} {}", name, status));
     }
+    crate::shellio::write_lines("set", &lines)
 }
 
 /// Print shell options as `set -o`/`set +o` commands (re-inputtable form).
-fn print_options_commands(state: &ShellState) {
+fn print_options_commands(state: &ShellState) -> i32 {
+    let mut lines = Vec::new();
     for name in option_names() {
         if state.set_options.contains(*name) {
-            println!("set -o {}", name);
+            lines.push(format!("set -o {}", name));
         } else {
-            println!("set +o {}", name);
+            lines.push(format!("set +o {}", name));
         }
     }
+    crate::shellio::write_lines("set", &lines)
 }
 
 /// Canonical ordered list of supported option names.

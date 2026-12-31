@@ -12,7 +12,7 @@ pub const COMMAND_INFO: CommandInfo = CommandInfo {
 
 pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     if args.is_empty() {
-        eprintln!("cerf: fs.mkdir: missing operand");
+        errln!("cerf: fs.mkdir: missing operand");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -20,7 +20,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     for arg in args {
         let path = expand_home(arg);
         if let Err(e) = fs::create_dir_all(&path) {
-            eprintln!("cerf: fs.mkdir: cannot create directory '{}': {}", arg, e);
+            errln!("cerf: fs.mkdir: cannot create directory '{}': {}", arg, e);
             exit_code = 1;
         }
     }

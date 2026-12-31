@@ -68,7 +68,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
                     )
                 }),
                 Err(error) => {
-                    eprintln!("cerf: fs.cat: {}: {}", arg, error);
+                    errln!("cerf: fs.cat: {}: {}", arg, error);
                     false
                 }
             }
@@ -87,7 +87,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
                     )
                 }
                 Err(error) => {
-                    eprintln!("cerf: fs.cat: {}: {}", arg, error);
+                    errln!("cerf: fs.cat: {}: {}", arg, error);
                     false
                 }
             }
@@ -114,7 +114,7 @@ fn copy_reader<R: BufRead + ?Sized>(
         return match io::copy(reader, out) {
             Ok(_) => true,
             Err(error) => {
-                eprintln!("cerf: fs.cat: {}: {}", label, error);
+                errln!("cerf: fs.cat: {}: {}", label, error);
                 false
             }
         };
@@ -141,7 +141,7 @@ fn copy_reader<R: BufRead + ?Sized>(
 
                 if options.show_line_num && (!options.show_nonblank_num || !is_blank) {
                     if let Err(error) = write!(out, "{:>6}\t", line_counter) {
-                        eprintln!("cerf: fs.cat: {}: {}", label, error);
+                        errln!("cerf: fs.cat: {}: {}", label, error);
                         return false;
                     }
                     *line_counter += 1;
@@ -160,12 +160,12 @@ fn copy_reader<R: BufRead + ?Sized>(
                 }
 
                 if let Err(error) = out.write_all(&buffer) {
-                    eprintln!("cerf: fs.cat: {}: {}", label, error);
+                    errln!("cerf: fs.cat: {}: {}", label, error);
                     return false;
                 }
             }
             Err(error) => {
-                eprintln!("cerf: fs.cat: {}: {}", label, error);
+                errln!("cerf: fs.cat: {}: {}", label, error);
                 return false;
             }
         }

@@ -132,8 +132,8 @@ fn run_ports(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32)
     let options = match parse_args(args) {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("net.ports: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.ports: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -141,7 +141,7 @@ fn run_ports(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32)
     let rows = match collect_ports(&options) {
         Ok(rows) => rows,
         Err(error) => {
-            eprintln!("net.ports: {}", error);
+            errln!("net.ports: {}", error);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -154,7 +154,7 @@ fn run_ports(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32)
             (ExecutionResult::KeepRunning, 0)
         }
         Err(error) => {
-            eprintln!("net.ports: write error: {}", error);
+            errln!("net.ports: write error: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -279,7 +279,7 @@ fn collect_ports(options: &PortsOptions) -> Result<Vec<PortRow>, String> {
         ));
     }
     if skipped > 0 {
-        eprintln!("net.ports: skipped {} unreadable socket(s)", skipped);
+        errln!("net.ports: skipped {} unreadable socket(s)", skipped);
     }
 
     attach_processes(&mut rows);

@@ -38,9 +38,9 @@ fn set_tether(args: &[String], state: &mut ShellState, tether: bool) -> i32 {
 
     if args.is_empty() {
         if tether {
-            eprintln!("cerf: tether: usage: tether jobspec ...");
+            errln!("cerf: tether: usage: tether jobspec ...");
         } else {
-            eprintln!("cerf: untether: usage: untether jobspec ...");
+            errln!("cerf: untether: usage: untether jobspec ...");
         }
         return 1;
     }
@@ -62,23 +62,32 @@ fn set_tether(args: &[String], state: &mut ShellState, tether: bool) -> i32 {
                             std::mem::size_of_val(&limit_info) as u32,
                         );
                         if success == 0 {
-                            eprintln!("cerf: failed to set tether on job {}", id);
+                            errln!("cerf: failed to set tether on job {}", id);
                             code = 1;
-                        } else if tether {
-                            println!("[{}] tethered", id);
                         } else {
-                            println!("[{}] untethered", id);
+                            use std::io::Write;
+                            let stdout = std::io::stdout();
+                            let mut out = stdout.lock();
+                            let label = if tether { "tethered" } else { "untethered" };
+                            if let Err(error) = writeln!(out, "[{}] {}", id, label)
+                                && error.kind() != std::io::ErrorKind::BrokenPipe
+                            {
+                                code = crate::shellio::stdout_exit_for(
+                                    if tether { "job.tether" } else { "job.untether" },
+                                    &error,
+                                );
+                            }
                         }
                     }
                 }
                 #[cfg(unix)]
                 if state.jobs.contains_key(&id) {
-                    eprintln!("cerf: tether/untether is not supported on Unix.");
+                    errln!("cerf: tether/untether is not supported on Unix.");
                     code = 1;
                 }
             }
             Err(e) => {
-                eprintln!("cerf: {}", e);
+                errln!("cerf: {}", e);
                 code = 1;
             }
         }

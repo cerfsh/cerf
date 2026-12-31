@@ -136,13 +136,13 @@ fn expand_dollar(template: &str, index: usize, state: &ShellState, output: &mut 
     let rest = &template[index..];
     if rest.starts_with("$(") {
         let Some(close) = parser::matching_paren(rest, 1) else {
-            eprintln!("cerf: prompt: unclosed command substitution");
+            errln!("cerf: prompt: unclosed command substitution");
             output.push_str(rest);
             return rest.len();
         };
         let consumed = close + 1;
         if rest.starts_with("$((") {
-            eprintln!("cerf: prompt: arithmetic expansion is not supported");
+            errln!("cerf: prompt: arithmetic expansion is not supported");
             output.push_str(&rest[..consumed]);
             return consumed;
         }
@@ -153,7 +153,7 @@ fn expand_dollar(template: &str, index: usize, state: &ShellState, output: &mut 
             }
             Ok(None) => {}
             Err(error) => {
-                eprintln!("cerf: prompt: {}", error);
+                errln!("cerf: prompt: {}", error);
                 output.push_str(&rest[..consumed]);
             }
         }
@@ -173,7 +173,7 @@ fn expand_dollar(template: &str, index: usize, state: &ShellState, output: &mut 
                     || (!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()))
                     || matches!(name, "?" | "#" | "@" | "*");
                 if !valid {
-                    eprintln!(
+                    errln!(
                         "cerf: prompt: unsupported parameter expansion: {}",
                         &rest[..=close]
                     );
@@ -183,7 +183,7 @@ fn expand_dollar(template: &str, index: usize, state: &ShellState, output: &mut 
                 close + 1
             }
             None => {
-                eprintln!("cerf: prompt: bad substitution: missing '}}'");
+                errln!("cerf: prompt: bad substitution: missing '}}'");
                 output.push_str(rest);
                 return rest.len();
             }

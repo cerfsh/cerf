@@ -1,6 +1,7 @@
 use crate::builtins::registry::{BUILTINS, CommandInfo, find_command};
 use crate::engine::path::find_executable;
 use crate::engine::{ExecutionResult, ShellState};
+use std::io::Write;
 use std::process::Command;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
@@ -34,12 +35,32 @@ pub fn help_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult
                 width = max_len
             ));
         }
-        print!("{}", help_text);
+        let stdout = std::io::stdout();
+        let mut out = stdout.lock();
+        if let Err(error) = out
+            .write_all(help_text.as_bytes())
+            .and_then(|()| out.flush())
+        {
+            let code = crate::shellio::stdout_exit_for("help", &error);
+            if code != 0 {
+                exit_code = 1;
+            }
+        }
     } else {
         for arg in args {
             if let Some(cmd) = find_command(arg) {
-                println!("{}: {}", cmd.name, cmd.description);
-                println!("{}", cmd.usage);
+                let stdout = std::io::stdout();
+                let mut out = stdout.lock();
+                let result = writeln!(out, "{}: {}", cmd.name, cmd.description)
+                    .and_then(|()| writeln!(out, "{}", cmd.usage))
+                    .and_then(|()| out.flush());
+                if let Err(error) = result {
+                    let code = crate::shellio::stdout_exit_for("help", &error);
+                    if code != 0 {
+                        exit_code = 1;
+                        break;
+                    }
+                }
             } else {
                 // OS Fallback
                 let shown = {
@@ -80,7 +101,7 @@ fn try_help_flag(cmd_name: &str) -> bool {
         let _ = command.status();
         true
     } else {
-        eprintln!("cerf: help: no help topics match `{}`", cmd_name);
+        errln!("cerf: help: no help topics match `{}`", cmd_name);
         false
     }
 }

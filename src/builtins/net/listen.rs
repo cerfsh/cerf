@@ -65,8 +65,8 @@ fn run_listen(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     let options = match parse_args(args) {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("net.listen: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.listen: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -85,7 +85,7 @@ fn run_listen(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
             (ExecutionResult::KeepRunning, 0)
         }
         Err(error) => {
-            eprintln!("net.listen: {}", error);
+            errln!("net.listen: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -93,7 +93,7 @@ fn run_listen(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
 async fn listen_tcp(address: SocketAddr) -> Result<(), io::Error> {
     let listener = TcpListener::bind(address).await?;
-    eprintln!("net.listen: listening on {}", listener.local_addr()?);
+    errln!("net.listen: listening on {}", listener.local_addr()?);
 
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
@@ -102,25 +102,25 @@ async fn listen_tcp(address: SocketAddr) -> Result<(), io::Error> {
         let (connection, peer) = match listener.accept().await {
             Ok(connection) => connection,
             Err(error) => {
-                eprintln!("net.listen: accept failed: {}", error);
+                errln!("net.listen: accept failed: {}", error);
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 continue;
             }
         };
-        eprintln!("net.listen: accepted {}", peer);
+        errln!("net.listen: accepted {}", peer);
 
         if let Err(error) = stream::bridge_tcp(connection, &mut stdin, &mut stdout).await {
             if error.is_inbound() && error.kind() == io::ErrorKind::BrokenPipe {
                 return Err(error.into());
             }
-            eprintln!("net.listen: connection from {} failed: {}", peer, error);
+            errln!("net.listen: connection from {} failed: {}", peer, error);
         }
     }
 }
 
 async fn listen_udp(address: SocketAddr) -> Result<(), io::Error> {
     let socket = UdpSocket::bind(address).await?;
-    eprintln!("net.listen: listening on {}", socket.local_addr()?);
+    errln!("net.listen: listening on {}", socket.local_addr()?);
 
     let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
@@ -138,7 +138,7 @@ async fn listen_udp(address: SocketAddr) -> Result<(), io::Error> {
                             socket.send_to(line.as_bytes(), peer).await?;
                         }
                         None if !warned_without_peer => {
-                            eprintln!("net.listen: input ignored until a datagram identifies a peer");
+                            errln!("net.listen: input ignored until a datagram identifies a peer");
                             warned_without_peer = true;
                         }
                         None => {}
@@ -149,7 +149,7 @@ async fn listen_udp(address: SocketAddr) -> Result<(), io::Error> {
             received = socket.recv_from(&mut buffer) => {
                 let (length, peer) = received?;
                 last_peer = Some(peer);
-                eprintln!("net.listen: {} bytes from {}", length, peer);
+                errln!("net.listen: {} bytes from {}", length, peer);
                 stdout.write_all(&buffer[..length]).await?;
                 stdout.write_all(b"\n").await?;
                 stdout.flush().await?;

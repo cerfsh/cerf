@@ -1,5 +1,6 @@
 use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
+use std::io::Write;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "job.fg",
@@ -14,6 +15,7 @@ pub fn fg_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i
 }
 
 pub fn run(args: &[String], state: &mut ShellState) -> i32 {
+    let mut write_failed = false;
     let mut job_id = None;
     if args.is_empty() {
         if let Ok(id) = crate::engine::job_control::resolve_job_specifier("%+", state) {
@@ -24,7 +26,7 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
     } else if let Ok(id) = crate::engine::job_control::resolve_job_specifier(&args[0], state) {
         job_id = Some(id);
     } else {
-        eprintln!(
+        errln!(
             "cerf: fg: {}",
             crate::engine::job_control::resolve_job_specifier(&args[0], state).unwrap_err()
         );
@@ -32,16 +34,23 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
     }
 
     let Some(id) = job_id else {
-        eprintln!("cerf: fg: current: no such job");
+        errln!("cerf: fg: current: no such job");
         return 1;
     };
 
     {
         let Some(job) = state.jobs.get_mut(&id) else {
-            eprintln!("cerf: fg: %{}: no such job", id);
+            errln!("cerf: fg: %{}: no such job", id);
             return 1;
         };
-        println!("{}", job.command);
+        let stdout = std::io::stdout();
+        let mut out = stdout.lock();
+        if let Err(error) = writeln!(out, "{}", job.command)
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            crate::shellio::stdout_exit_for("job.fg", &error);
+            write_failed = true;
+        }
         // The job is about to run again: clear Stopped before waiting, or
         // wait_for_job returns immediately and leaves it untracked.
         crate::engine::job_control::resume_job(job);
@@ -65,5 +74,6 @@ pub fn run(args: &[String], state: &mut ShellState) -> i32 {
     }
 
     crate::engine::job_control::set_current_job(state, id);
-    crate::engine::job_control::wait_for_job(id, state, true)
+    let code = crate::engine::job_control::wait_for_job(id, state, true);
+    if write_failed { 1 } else { code }
 }

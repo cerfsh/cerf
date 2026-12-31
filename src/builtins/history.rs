@@ -11,22 +11,31 @@ pub const COMMAND_INFO: CommandInfo = CommandInfo {
 
 // We will use standard stdout redirect logic in execution.rs later, but for now we'll match history's previous custom signature minimally
 pub fn history_runner(_args: &[String], state: &mut ShellState) -> (ExecutionResult, i32) {
-    run(state, None); // Redirs will be handled automatically later
-    (ExecutionResult::KeepRunning, 0)
+    let code = run(state, None); // Redirs will be handled automatically later
+    (ExecutionResult::KeepRunning, code)
 }
 /// Run the `history` builtin.
 ///
 /// Prints all recorded history entries, numbered starting from 1.
-pub fn run(state: &ShellState, stdout_redirect: Option<std::fs::File>) {
+pub fn run(state: &ShellState, stdout_redirect: Option<std::fs::File>) -> i32 {
     let entries = &state.history;
-
-    if let Some(mut f) = stdout_redirect {
-        for (i, entry) in entries.iter().enumerate() {
-            let _ = writeln!(f, "  {}  {}", i + 1, entry);
+    let result = match stdout_redirect {
+        Some(mut f) => write_entries(&mut f, entries),
+        None => {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            write_entries(&mut out, entries)
         }
-    } else {
-        for (i, entry) in entries.iter().enumerate() {
-            println!("  {}  {}", i + 1, entry);
-        }
+    };
+    match result {
+        Ok(()) => 0,
+        Err(error) => crate::shellio::stdout_exit_for("sys.history", &error),
     }
+}
+
+fn write_entries(out: &mut impl Write, entries: &[String]) -> std::io::Result<()> {
+    for (i, entry) in entries.iter().enumerate() {
+        writeln!(out, "  {}  {}", i + 1, entry)?;
+    }
+    out.flush()
 }

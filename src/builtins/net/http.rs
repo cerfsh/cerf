@@ -80,14 +80,14 @@ fn run_http(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) 
     let options = match parse_args(args) {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("net.http: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.http: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
 
     if !options.bind.ip().is_loopback() {
-        eprintln!(
+        errln!(
             "net.http: warning: serving {} on a non-loopback address",
             options.root.display()
         );
@@ -96,7 +96,7 @@ fn run_http(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) 
     match runtime::block_on(serve(options)) {
         Ok(()) => (ExecutionResult::KeepRunning, 0),
         Err(error) => {
-            eprintln!("net.http: {}", error);
+            errln!("net.http: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -109,7 +109,7 @@ async fn serve(options: HttpOptions) -> Result<(), String> {
     let bound = listener
         .local_addr()
         .map_err(|error| format!("cannot read listener address: {}", error))?;
-    eprintln!(
+    errln!(
         "net.http: serving {} on http://{}",
         options.root.display(),
         bound
@@ -160,7 +160,7 @@ async fn serve_request(
         Ok(Ok(Served::Redirect(location))) => Redirect::permanent(&location).into_response(),
         Ok(Err(status)) => status.into_response(),
         Err(error) => {
-            eprintln!("net.http: request task failed: {}", error);
+            errln!("net.http: request task failed: {}", error);
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }

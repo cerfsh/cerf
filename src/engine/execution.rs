@@ -785,7 +785,7 @@ fn execute_process(
             state.next_job_id += 1;
 
             if pipeline.background {
-                println!("[{}] {}", job_id, pid);
+                noteln!("[{}] {}", job_id, pid);
                 0
             } else {
                 #[cfg(unix)]
@@ -809,9 +809,9 @@ fn execute_process(
         }
         Err(error) => {
             if error.kind() == std::io::ErrorKind::NotFound {
-                eprintln!("cerf: command not found: {}", name);
+                errln!("cerf: command not found: {}", name);
             } else {
-                eprintln!("cerf: error executing '{}': {}", name, error);
+                errln!("cerf: error executing '{}': {}", name, error);
             }
             127
         }
@@ -851,7 +851,7 @@ fn capture_output(entries: &[CommandEntry], state: &ShellState, stdin: Stdio) ->
             Some(path)
         }
         Err(error) => {
-            eprintln!("cerf: could not write state snapshot: {}", error);
+            errln!("cerf: could not write state snapshot: {}", error);
             return (String::new(), 1);
         }
     };
@@ -870,7 +870,7 @@ fn capture_output(entries: &[CommandEntry], state: &ShellState, stdin: Stdio) ->
     let child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            eprintln!("cerf: command substitution: {}", error);
+            errln!("cerf: command substitution: {}", error);
             return (String::new(), 127);
         }
     };
@@ -884,7 +884,7 @@ fn capture_output(entries: &[CommandEntry], state: &ShellState, stdin: Stdio) ->
             (trim_trailing_newlines(&output.stdout), code)
         }
         Err(error) => {
-            eprintln!("cerf: command substitution: {}", error);
+            errln!("cerf: command substitution: {}", error);
             (String::new(), 1)
         }
     }
@@ -939,14 +939,14 @@ fn execute_simple(
         state.last_substitution_status = None;
         for (key, _val) in &cmd.assignments {
             if !crate::engine::state::is_valid_name(key) {
-                eprintln!("cerf: '{}': not a valid identifier", key);
+                errln!("cerf: '{}': not a valid identifier", key);
                 return (ExecutionResult::KeepRunning, 1);
             }
         }
         for (key, val) in &cmd.assignments {
             let expanded_val = expand_arg(val, state);
             if state.get_var(key).is_some_and(|var| var.readonly) {
-                eprintln!("cerf: {}: readonly variable", key);
+                errln!("cerf: {}: readonly variable", key);
                 return (ExecutionResult::KeepRunning, 1);
             }
             // Exported variables stay in sync with the process environment;
@@ -969,7 +969,7 @@ fn execute_simple(
         // Handle residuals like redirects (e.g., VAR=val > file): a shell
         // still creates/truncates the target even with no command.
         if let Err(e) = touch_redirect_files(&cmd.redirects, state) {
-            eprintln!("{}", e);
+            errln!("{}", e);
             return (ExecutionResult::KeepRunning, 1);
         }
         let code = state.last_substitution_status.take().unwrap_or(0);
@@ -993,7 +993,7 @@ fn execute_simple(
         match StdioRedirect::apply(&cmd.redirects, state) {
             Ok(guard) => Some(guard),
             Err(error) => {
-                eprintln!("{}", error);
+                errln!("{}", error);
                 return (ExecutionResult::KeepRunning, 1);
             }
         }
@@ -1030,7 +1030,7 @@ fn execute_simple(
                         Some(path)
                     }
                     Err(error) => {
-                        eprintln!("cerf: could not write state snapshot: {}", error);
+                        errln!("cerf: could not write state snapshot: {}", error);
                         return (ExecutionResult::KeepRunning, 1);
                     }
                 }
@@ -1038,7 +1038,7 @@ fn execute_simple(
                 None
             };
             if let Err(error) = apply_command_io(&mut command, &cmd.redirects, pipeline, state) {
-                eprintln!("{}", error);
+                errln!("{}", error);
                 return (ExecutionResult::KeepRunning, 1);
             }
             return execute_process(command, launch_name, pipeline, state, snapshot);
@@ -1057,7 +1057,7 @@ fn execute_simple(
         let saved = match apply_scoped_assignments(state, &assignments) {
             Ok(saved) => saved,
             Err(error) => {
-                eprintln!("{}", error);
+                errln!("{}", error);
                 return (ExecutionResult::KeepRunning, 1);
             }
         };
@@ -1123,7 +1123,7 @@ fn execute_simple(
         command.envs(assignments.iter().map(|(key, value)| (key, value)));
 
         if let Err(error) = apply_command_io(&mut command, &cmd.redirects, pipeline, state) {
-            eprintln!("{}", error);
+            errln!("{}", error);
             return (ExecutionResult::KeepRunning, 1);
         }
 
@@ -1284,7 +1284,7 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
                 (name, body)
             }
             crate::parser::CommandNode::Break | crate::parser::CommandNode::Continue => {
-                eprintln!("cerf: control flow command in pipeline is currently unsupported");
+                errln!("cerf: control flow command in pipeline is currently unsupported");
                 continue;
             }
             _ => (String::new(), None),
@@ -1392,7 +1392,7 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
                     Some(path)
                 }
                 Err(error) => {
-                    eprintln!("cerf: could not write state snapshot: {}", error);
+                    errln!("cerf: could not write state snapshot: {}", error);
                     for mut child in children {
                         let _ = child.kill();
                     }
@@ -1408,7 +1408,7 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
         // Redirects apply to every pipeline element, not just the first/last
         // (`cmd 2>err | cat`), and any descriptor may be redirected.
         if let Err(error) = apply_command_io(&mut command, cmd.redirects(), &pipeline, state) {
-            eprintln!("{}", error);
+            errln!("{}", error);
             for mut child in children {
                 let _ = child.kill();
             }
@@ -1515,9 +1515,9 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
             }
             Err(e) => {
                 if e.kind() == std::io::ErrorKind::NotFound {
-                    eprintln!("cerf: command not found: {}", name);
+                    errln!("cerf: command not found: {}", name);
                 } else {
-                    eprintln!("cerf: error executing '{}': {}", name, e);
+                    errln!("cerf: error executing '{}': {}", name, e);
                 }
                 // Kill already started children
                 for mut child in children {
@@ -1553,7 +1553,7 @@ pub fn execute(pipeline: &Pipeline, state: &mut ShellState) -> (ExecutionResult,
     state.next_job_id += 1;
 
     let last_code = if pipeline.background {
-        println!("[{}] {}", job_id, first_pgid);
+        noteln!("[{}] {}", job_id, first_pgid);
         0
     } else {
         #[cfg(unix)]
@@ -1684,13 +1684,13 @@ fn execute_script_with_redirects(
             Some(path)
         }
         Err(error) => {
-            eprintln!("cerf: could not write state snapshot: {}", error);
+            errln!("cerf: could not write state snapshot: {}", error);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
 
     if let Err(error) = apply_redirects_to_command(&mut command, redirects, state) {
-        eprintln!("{}", error);
+        errln!("{}", error);
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -1712,7 +1712,7 @@ fn execute_node(
         match StdioRedirect::apply(node.redirects(), state) {
             Ok(guard) => Some(guard),
             Err(error) => {
-                eprintln!("{}", error);
+                errln!("{}", error);
                 return (ExecutionResult::KeepRunning, 1);
             }
         }
@@ -1780,7 +1780,7 @@ fn execute_node(
                 // the pipeline's negation like every other failing command,
                 // so `! for R in a { }` exits 0 instead of the raw status 1.
                 if state.get_var(var).is_some_and(|v| v.readonly) {
-                    eprintln!("cerf: {}: readonly variable", var);
+                    errln!("cerf: {}: readonly variable", var);
                     let code = if pipeline.negated { 0 } else { 1 };
                     return (ExecutionResult::KeepRunning, code);
                 }
@@ -1883,7 +1883,7 @@ fn execute_node(
                     match StdioRedirect::apply(&cmd.redirects, state) {
                         Ok(guard) => Some(guard),
                         Err(error) => {
-                            eprintln!("{}", error);
+                            errln!("{}", error);
                             return (ExecutionResult::KeepRunning, 1);
                         }
                     }
@@ -1893,7 +1893,7 @@ fn execute_node(
                 let saved_assignments = match apply_scoped_assignments(state, &assignments) {
                     Ok(saved) => saved,
                     Err(error) => {
-                        eprintln!("{}", error);
+                        errln!("{}", error);
                         return (ExecutionResult::KeepRunning, 1);
                     }
                 };

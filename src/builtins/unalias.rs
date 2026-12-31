@@ -20,7 +20,7 @@ pub fn unalias_runner(args: &[String], state: &mut ShellState) -> (ExecutionResu
 /// - `unalias -a`     → remove **all** aliases
 pub fn run(args: &[String], aliases: &mut HashMap<String, String>) {
     if args.is_empty() {
-        eprintln!("cerf: unalias: usage: unalias [-a] name [name …]");
+        errln!("cerf: unalias: usage: unalias [-a] name [name …]");
         return;
     }
 
@@ -36,7 +36,7 @@ pub fn run(args: &[String], aliases: &mut HashMap<String, String>) {
             return;
         }
         if aliases.remove(arg.as_str()).is_none() {
-            eprintln!("cerf: unalias: {}: not found", arg);
+            errln!("cerf: unalias: {}: not found", arg);
         }
     }
 }

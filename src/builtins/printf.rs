@@ -27,14 +27,14 @@ struct FormatSpec {
 
 pub fn printf_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     if args.is_empty() {
-        eprintln!("cerf: printf: usage: printf format [arguments]");
+        errln!("cerf: printf: usage: printf format [arguments]");
         return (ExecutionResult::KeepRunning, 1);
     }
 
     let out = render_bytes(&args[0], &args[1..]);
     let mut stdout = io::stdout().lock();
     if let Err(error) = stdout.write_all(&out).and_then(|()| stdout.flush()) {
-        eprintln!("cerf: printf: write error: {}", error);
+        errln!("cerf: printf: write error: {}", error);
         return (ExecutionResult::KeepRunning, 1);
     }
     (ExecutionResult::KeepRunning, 0)

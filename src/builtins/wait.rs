@@ -37,11 +37,11 @@ fn wait_for_operand(arg: &str, state: &mut ShellState) -> i32 {
         match resolve_job_specifier(arg, state) {
             Ok(id) if state.jobs.contains_key(&id) => wait_for_job(id, state, false),
             Ok(id) => {
-                eprintln!("cerf: wait: %{}: no such job", id);
+                errln!("cerf: wait: %{}: no such job", id);
                 127
             }
             Err(error) => {
-                eprintln!("cerf: wait: {}", error);
+                errln!("cerf: wait: {}", error);
                 1
             }
         }
@@ -49,7 +49,7 @@ fn wait_for_operand(arg: &str, state: &mut ShellState) -> i32 {
         // A bare number is a process ID, not a job number.
         wait_for_pid(pid, state)
     } else {
-        eprintln!("cerf: wait: '{}': not a pid or valid job spec", arg);
+        errln!("cerf: wait: '{}': not a pid or valid job spec", arg);
         1
     }
 }

@@ -1887,7 +1887,20 @@ fn builtins_report_write_errors_instead_of_panicking() {
     if !std::path::Path::new("/dev/full").exists() {
         return;
     }
-    for script in ["io.echo hi", "fs.df", "fs.stat /etc/passwd"] {
+    for script in [
+        "io.echo hi",
+        "fs.df",
+        "fs.stat /etc/passwd",
+        "set",
+        "dirs",
+        "alias q=1; alias",
+        "help",
+        "kill -l",
+        "ulimit -a",
+        "umask",
+        "dir.pwd",
+        "export",
+    ] {
         let sink = File::create("/dev/full").expect("open /dev/full");
         let output = cerf()
             .args(["-c", script])
@@ -1900,6 +1913,47 @@ fn builtins_report_write_errors_instead_of_panicking() {
             "{script}: {output:?}"
         );
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn history_write_error_is_reported_with_seeded_history() {
+    use std::fs::File;
+    use std::process::Stdio;
+
+    if !std::path::Path::new("/dev/full").exists() {
+        return;
+    }
+    let home = tempfile::tempdir().expect("temporary home");
+    std::fs::write(home.path().join(".cerf_history"), "echo hi\n").expect("seed history");
+    let sink = File::create("/dev/full").expect("open /dev/full");
+    let output = cerf()
+        .args(["-c", "history"])
+        .env("HOME", home.path())
+        .stdout(Stdio::from(sink))
+        .output()
+        .expect("run cerf");
+    assert_eq!(output.status.code(), Some(1), "history: {output:?}");
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("panicked"),
+        "history: {output:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn diagnostics_on_a_broken_stderr_do_not_panic() {
+    use std::process::Stdio;
+
+    let mut child = cerf()
+        .args(["-c", "fs.cat /etc/passwd nosuchfile"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cerf");
+    drop(child.stderr.take());
+    let output = child.wait_with_output().expect("wait cerf");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
 }
 
 #[test]

@@ -15,7 +15,7 @@ pub fn shift_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult
         match args[0].parse::<usize>() {
             Ok(num) => num,
             Err(_) => {
-                eprintln!("cerf: shift: {}: numeric argument required", args[0]);
+                errln!("cerf: shift: {}: numeric argument required", args[0]);
                 return (ExecutionResult::KeepRunning, 1);
             }
         }

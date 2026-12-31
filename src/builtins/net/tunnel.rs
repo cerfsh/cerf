@@ -87,8 +87,8 @@ fn run_tunnel(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     let options = match parse_args(args) {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("net.tunnel: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.tunnel: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -104,7 +104,7 @@ fn run_tunnel(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     match result {
         Ok(()) => (ExecutionResult::KeepRunning, 0),
         Err(error) => {
-            eprintln!("net.tunnel: {}", error);
+            errln!("net.tunnel: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -112,7 +112,7 @@ fn run_tunnel(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
 async fn tunnel_tcp(options: &TunnelOptions) -> Result<(), io::Error> {
     let listener = TcpListener::bind(options.bind).await?;
-    eprintln!("net.tunnel: listening on {}", listener.local_addr()?);
+    errln!("net.tunnel: listening on {}", listener.local_addr()?);
 
     let limit = Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS));
     let mut tasks = JoinSet::new();
@@ -121,14 +121,14 @@ async fn tunnel_tcp(options: &TunnelOptions) -> Result<(), io::Error> {
         tokio::select! {
             task = tasks.join_next(), if !tasks.is_empty() => {
                 if let Some(Err(error)) = task {
-                    eprintln!("net.tunnel: forwarding task failed: {}", error);
+                    errln!("net.tunnel: forwarding task failed: {}", error);
                 }
             }
             accepted = listener.accept() => {
                 let (client, peer) = match accepted {
                     Ok(connection) => connection,
                     Err(error) => {
-                        eprintln!("net.tunnel: accept failed: {}", error);
+                        errln!("net.tunnel: accept failed: {}", error);
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         continue;
                     }
@@ -141,7 +141,7 @@ async fn tunnel_tcp(options: &TunnelOptions) -> Result<(), io::Error> {
                     let upstream = match addr::connect_tcp(&host, port, CONNECT_TIMEOUT).await {
                         Ok(upstream) => upstream,
                         Err(error) => {
-                            eprintln!("net.tunnel: {}: {}", peer, error);
+                            errln!("net.tunnel: {}: {}", peer, error);
                             return;
                         }
                     };
@@ -150,7 +150,7 @@ async fn tunnel_tcp(options: &TunnelOptions) -> Result<(), io::Error> {
                     if let Err(error) =
                         tokio::io::copy_bidirectional(&mut client, &mut upstream).await
                     {
-                        eprintln!("net.tunnel: {}: {}", peer, error);
+                        errln!("net.tunnel: {}: {}", peer, error);
                     }
                 });
             }
@@ -165,7 +165,7 @@ struct UdpSession {
 
 async fn tunnel_udp(options: &TunnelOptions) -> Result<(), io::Error> {
     let local = Arc::new(UdpSocket::bind(options.bind).await?);
-    eprintln!("net.tunnel: listening on {}", local.local_addr()?);
+    errln!("net.tunnel: listening on {}", local.local_addr()?);
 
     let (event_sender, mut event_receiver) = mpsc::unbounded_channel::<(SocketAddr, usize)>();
     let mut sessions: HashMap<SocketAddr, UdpSession> = HashMap::new();
@@ -178,7 +178,7 @@ async fn tunnel_udp(options: &TunnelOptions) -> Result<(), io::Error> {
                 let (length, peer) = match received {
                     Ok(datagram) => datagram,
                     Err(error) => {
-                        eprintln!("net.tunnel: UDP receive failed: {}", error);
+                        errln!("net.tunnel: UDP receive failed: {}", error);
                         continue;
                     }
                 };
@@ -187,7 +187,7 @@ async fn tunnel_udp(options: &TunnelOptions) -> Result<(), io::Error> {
                 if let Some(session) = sessions.get(&peer) {
                     if let Err(error) = session.sender.try_send(payload) {
                         match error {
-                            mpsc::error::TrySendError::Full(_) => eprintln!(
+                            mpsc::error::TrySendError::Full(_) => errln!(
                                 "net.tunnel: UDP session queue full; dropping datagram from {}",
                                 peer
                             ),
@@ -195,12 +195,12 @@ async fn tunnel_udp(options: &TunnelOptions) -> Result<(), io::Error> {
                         }
                     }
                 } else if sessions.len() >= MAX_UDP_SESSIONS {
-                    eprintln!("net.tunnel: UDP session limit reached; dropping datagram from {}", peer);
+                    errln!("net.tunnel: UDP session limit reached; dropping datagram from {}", peer);
                 } else {
                     let target = match addr::resolve(&options.target_host, options.target_port).await {
                         Ok(target) => target[0],
                         Err(error) => {
-                            eprintln!("net.tunnel: {}: {}", peer, error);
+                            errln!("net.tunnel: {}: {}", peer, error);
                             continue;
                         }
                     };
@@ -212,12 +212,12 @@ async fn tunnel_udp(options: &TunnelOptions) -> Result<(), io::Error> {
                     let upstream = match UdpSocket::bind(bind_address).await {
                         Ok(upstream) => upstream,
                         Err(error) => {
-                            eprintln!("net.tunnel: {}: {}", peer, error);
+                            errln!("net.tunnel: {}: {}", peer, error);
                             continue;
                         }
                     };
                     if let Err(error) = upstream.connect(target).await {
-                        eprintln!("net.tunnel: {}: {}", peer, error);
+                        errln!("net.tunnel: {}: {}", peer, error);
                         continue;
                     }
 
@@ -237,7 +237,7 @@ async fn tunnel_udp(options: &TunnelOptions) -> Result<(), io::Error> {
                             run_udp_session(local_socket, upstream, peer, receiver, idle_timeout)
                                 .await
                         {
-                            eprintln!("net.tunnel: {}: {}", peer, error);
+                            errln!("net.tunnel: {}: {}", peer, error);
                         }
                         let _ = event_sender.send((peer, id));
                     });

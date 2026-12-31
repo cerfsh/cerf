@@ -15,7 +15,7 @@ pub fn exit_runner(args: &[String], state: &mut ShellState) -> (ExecutionResult,
         Some(arg) => match arg.parse::<i64>() {
             Ok(code) => (code & 0xff) as i32,
             Err(_) => {
-                eprintln!("cerf: exit: {}: numeric argument required", arg);
+                errln!("cerf: exit: {}: numeric argument required", arg);
                 2
             }
         },
@@ -31,8 +31,8 @@ pub const COMMAND_INFO_CLEAR: CommandInfo = CommandInfo {
 };
 
 pub fn clear_runner(_args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
-    clear();
-    (ExecutionResult::KeepRunning, 0)
+    let code = clear();
+    (ExecutionResult::KeepRunning, code)
 }
 
 pub const COMMAND_INFO_EXEC: CommandInfo = CommandInfo {
@@ -296,7 +296,7 @@ pub fn info_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult
     let action = match parse_args(args) {
         Ok(action) => action,
         Err(message) => {
-            eprintln!("cerf: sys.info: {}", message);
+            errln!("cerf: sys.info: {}", message);
             return (ExecutionResult::KeepRunning, 2);
         }
     };
@@ -307,7 +307,7 @@ pub fn info_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult
         Action::Info(selection) => match read_system_info() {
             Ok(info) => info.render(selection),
             Err(message) => {
-                eprintln!("cerf: sys.info: {}", message);
+                errln!("cerf: sys.info: {}", message);
                 return (ExecutionResult::KeepRunning, 1);
             }
         },
@@ -320,7 +320,7 @@ fn write_output(output: &str) -> (ExecutionResult, i32) {
 
     let mut stdout = std::io::stdout().lock();
     if let Err(error) = writeln!(stdout, "{}", output) {
-        eprintln!("cerf: sys.info: write error: {}", error);
+        errln!("cerf: sys.info: write error: {}", error);
         return (ExecutionResult::KeepRunning, 1);
     }
     (ExecutionResult::KeepRunning, 0)
@@ -335,7 +335,7 @@ pub fn exec_runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult
     match exec(args) {
         Ok(code) => (ExecutionResult::Exit, code),
         Err(e) => {
-            eprintln!("{}", e);
+            errln!("{}", e);
             (ExecutionResult::KeepRunning, 1)
         }
     }
@@ -344,10 +344,17 @@ use std::process::Command;
 
 use crate::engine::path::{expand_home, find_executable};
 
-pub fn clear() {
+pub fn clear() -> i32 {
     use std::io::Write;
-    print!("\x1B[2J\x1B[3J\x1B[H");
-    let _ = std::io::stdout().flush();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    let result = out
+        .write_all(b"\x1B[2J\x1B[3J\x1B[H")
+        .and_then(|()| out.flush());
+    match result {
+        Ok(()) => 0,
+        Err(error) => crate::shellio::stdout_exit_for("sys.clear", &error),
+    }
 }
 
 /// Run the `exec` built-in.

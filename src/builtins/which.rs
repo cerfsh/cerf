@@ -69,13 +69,13 @@ fn write_lines(lines: &[&str]) -> (ExecutionResult, i32) {
     for line in lines {
         if let Err(error) = writeln!(stdout, "{line}") {
             drop(stdout);
-            eprintln!("cerf: sys.which: write error: {error}");
+            errln!("cerf: sys.which: write error: {error}");
             return (ExecutionResult::KeepRunning, 1);
         }
     }
     if let Err(error) = stdout.flush() {
         drop(stdout);
-        eprintln!("cerf: sys.which: write error: {error}");
+        errln!("cerf: sys.which: write error: {error}");
         return (ExecutionResult::KeepRunning, 1);
     }
     (ExecutionResult::KeepRunning, 0)
@@ -85,7 +85,7 @@ pub fn runner(args: &[String], state: &mut ShellState) -> (ExecutionResult, i32)
     let action = match parse_args(args) {
         Ok(action) => action,
         Err(message) => {
-            eprintln!("cerf: sys.which: {message}");
+            errln!("cerf: sys.which: {message}");
             return (ExecutionResult::KeepRunning, 2);
         }
     };

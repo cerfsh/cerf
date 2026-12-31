@@ -1,6 +1,7 @@
 use crate::builtins::registry::CommandInfo;
 use crate::engine::state::{ExecutionResult, ShellState};
 use std::collections::HashMap;
+use std::io::Write;
 
 pub const COMMAND_INFO: CommandInfo = CommandInfo {
     name: "sys.type",
@@ -48,10 +49,17 @@ pub fn run(args: &[String], aliases: &HashMap<String, String>) -> i32 {
     for cmd in args {
         let desc = type_of(cmd, aliases);
         if desc.starts_with("cerf: type:") {
-            eprintln!("{}", desc);
+            errln!("{}", desc);
             exit_code = 1;
         } else {
-            println!("{}", desc);
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            if let Err(error) = writeln!(out, "{}", desc) {
+                let code = crate::shellio::stdout_exit_for("type", &error);
+                if code != 0 {
+                    return 1;
+                }
+            }
         }
     }
     exit_code

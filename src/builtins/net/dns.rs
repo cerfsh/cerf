@@ -4,6 +4,7 @@ use hickory_resolver::TokioResolver;
 use hickory_resolver::config::{NameServerConfigGroup, ResolverConfig};
 use hickory_resolver::name_server::TokioConnectionProvider;
 use hickory_resolver::proto::rr::{Name, RecordType};
+use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
@@ -118,19 +119,26 @@ fn run_dns(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     let options = match parse_args(args) {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("net.dns: {}", error);
-            eprintln!("Usage: {}", COMMAND_INFO.usage);
+            errln!("net.dns: {}", error);
+            errln!("Usage: {}", COMMAND_INFO.usage);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
 
     match runtime::block_on(resolve(&options)) {
         Ok((records, errors)) => {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
             for record in records {
-                println!("{}", record);
+                if let Err(error) = writeln!(out, "{}", record) {
+                    let code = crate::shellio::stdout_exit_for("net.dns", &error);
+                    if code != 0 {
+                        return (ExecutionResult::KeepRunning, code);
+                    }
+                }
             }
             for error in &errors {
-                eprintln!("net.dns: {}", error);
+                errln!("net.dns: {}", error);
             }
             (
                 ExecutionResult::KeepRunning,
@@ -138,7 +146,7 @@ fn run_dns(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
             )
         }
         Err(error) => {
-            eprintln!("net.dns: {}", error);
+            errln!("net.dns: {}", error);
             (ExecutionResult::KeepRunning, 1)
         }
     }

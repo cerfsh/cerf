@@ -784,7 +784,7 @@ pub fn parse_input(
     match parse_input_quiet(input) {
         Ok(entries) => entries,
         Err(message) => {
-            eprintln!("cerf: syntax error: {}", message);
+            errln!("cerf: syntax error: {}", message);
             None
         }
     }

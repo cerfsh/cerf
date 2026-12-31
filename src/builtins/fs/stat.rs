@@ -22,7 +22,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
         } else if parse_options && arg == "-L" {
             dereference = true;
         } else if parse_options && arg.starts_with('-') && arg.len() > 1 {
-            eprintln!("cerf: fs.stat: unknown option: {}", arg);
+            errln!("cerf: fs.stat: unknown option: {}", arg);
             return (ExecutionResult::KeepRunning, 1);
         } else {
             files.push(arg);
@@ -30,7 +30,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     }
 
     if files.is_empty() {
-        eprintln!("cerf: fs.stat: missing operand");
+        errln!("cerf: fs.stat: missing operand");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -134,7 +134,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
                 }
             }
             Err(e) => {
-                eprintln!("cerf: fs.stat: cannot stat '{}': {}", arg, e);
+                errln!("cerf: fs.stat: cannot stat '{}': {}", arg, e);
                 exit_code = 1;
             }
         }
@@ -142,7 +142,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
     let mut stdout = std::io::stdout().lock();
     if let Err(error) = std::io::Write::write_all(&mut stdout, output.as_bytes()) {
-        eprintln!("cerf: fs.stat: write error: {}", error);
+        errln!("cerf: fs.stat: write error: {}", error);
         return (ExecutionResult::KeepRunning, 1);
     }
 

@@ -52,7 +52,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     for target in targets {
         let path = expand_home(&target);
         if !path.exists() {
-            eprintln!(
+            errln!(
                 "cerf: fs.du: cannot access '{}': No such file or directory",
                 target
             );
@@ -65,7 +65,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
-                    eprintln!("cerf: fs.du: {}", error);
+                    errln!("cerf: fs.du: {}", error);
                     exit_code = 1;
                     continue;
                 }
@@ -76,7 +76,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
             let metadata = match entry.metadata() {
                 Ok(metadata) => metadata,
                 Err(error) => {
-                    eprintln!(
+                    errln!(
                         "cerf: fs.du: cannot read metadata for '{}': {}",
                         entry.path().display(),
                         error
@@ -106,7 +106,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
     let mut stdout = std::io::stdout().lock();
     if let Err(error) = std::io::Write::write_all(&mut stdout, output.as_bytes()) {
-        eprintln!("cerf: fs.du: write error: {}", error);
+        errln!("cerf: fs.du: write error: {}", error);
         return (ExecutionResult::KeepRunning, 1);
     }
 

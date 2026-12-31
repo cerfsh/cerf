@@ -2,6 +2,7 @@ use crate::builtins::net::client::{self, IpFamily};
 use crate::builtins::net::runtime;
 use crate::engine::{ExecutionResult, ShellState};
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use sysinfo::Networks;
 
@@ -89,9 +90,18 @@ fn format_whoami(
     output
 }
 
+fn emit(output: &str) -> i32 {
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    match out.write_all(output.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => 0,
+        Err(error) => crate::shellio::stdout_exit_for("net.whoami", &error),
+    }
+}
+
 fn run_whoami(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     if !args.is_empty() {
-        eprintln!("Usage: {}", COMMAND_INFO.usage);
+        errln!("Usage: {}", COMMAND_INFO.usage);
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -101,16 +111,20 @@ fn run_whoami(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
     let primary_v6 = route_primary(true);
 
     match &public {
-        Ok(address) => print!(
-            "{}",
-            format_whoami(Some(*address), primary_v4, primary_v6, &interfaces)
-        ),
+        Ok(address) => {
+            let text = format_whoami(Some(*address), primary_v4, primary_v6, &interfaces);
+            let code = emit(&text);
+            if code != 0 {
+                return (ExecutionResult::KeepRunning, code);
+            }
+        }
         Err(error) => {
-            eprintln!("net.whoami: {}", error);
-            print!(
-                "{}",
-                format_whoami(None, primary_v4, primary_v6, &interfaces)
-            );
+            errln!("net.whoami: {}", error);
+            let text = format_whoami(None, primary_v4, primary_v6, &interfaces);
+            let code = emit(&text);
+            if code != 0 {
+                return (ExecutionResult::KeepRunning, code);
+            }
         }
     }
 

@@ -13,7 +13,7 @@ pub const COMMAND_INFO: CommandInfo = CommandInfo {
 
 pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32) {
     if args.len() < 2 {
-        eprintln!("cerf: fs.mv: missing file operand");
+        errln!("cerf: fs.mv: missing file operand");
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -23,7 +23,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
 
     // With multiple sources, destination must be a directory
     if sources.len() > 1 && !dest.is_dir() {
-        eprintln!("cerf: fs.mv: target '{}' is not a directory", dest_arg);
+        errln!("cerf: fs.mv: target '{}' is not a directory", dest_arg);
         return (ExecutionResult::KeepRunning, 1);
     }
 
@@ -35,7 +35,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
             let filename = match Path::new(&src).file_name() {
                 Some(name) => name,
                 None => {
-                    eprintln!("cerf: fs.mv: cannot determine filename for '{}'", src_arg);
+                    errln!("cerf: fs.mv: cannot determine filename for '{}'", src_arg);
                     return (ExecutionResult::KeepRunning, 1);
                 }
             };
@@ -45,7 +45,7 @@ pub fn runner(args: &[String], _state: &mut ShellState) -> (ExecutionResult, i32
         };
 
         if let Err(e) = fs::rename(&src, &final_dest) {
-            eprintln!(
+            errln!(
                 "cerf: fs.mv: cannot move '{}' to '{}': {}",
                 src_arg,
                 final_dest.display(),

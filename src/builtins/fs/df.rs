@@ -37,7 +37,7 @@ pub fn runner(_args: &[String], _state: &mut ShellState) -> (ExecutionResult, i3
     let disks = match Disks::new_with_refreshed_list() {
         Ok(disks) => disks,
         Err(error) => {
-            eprintln!("fs.df: {}", error);
+            errln!("fs.df: {}", error);
             return (ExecutionResult::KeepRunning, 1);
         }
     };
@@ -77,7 +77,7 @@ pub fn runner(_args: &[String], _state: &mut ShellState) -> (ExecutionResult, i3
 
     let mut stdout = std::io::stdout().lock();
     if let Err(error) = std::io::Write::write_all(&mut stdout, output.as_bytes()) {
-        eprintln!("cerf: fs.df: write error: {}", error);
+        errln!("cerf: fs.df: write error: {}", error);
         return (ExecutionResult::KeepRunning, 1);
     }
 

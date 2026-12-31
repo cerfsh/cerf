@@ -39,7 +39,7 @@ pub fn wait_for_job(job_id: usize, state: &mut ShellState, fg: bool) -> i32 {
     while let Some(job) = state.jobs.get_mut(&job_id) {
         if job.is_stopped() {
             if fg {
-                println!("\n[{}] Stopped  {}", job.id, job.command);
+                noteln!("\n[{}] Stopped  {}", job.id, job.command);
             }
             break;
         }
@@ -66,7 +66,7 @@ pub fn wait_for_job(job_id: usize, state: &mut ShellState, fg: bool) -> i32 {
                     && let Some(job) = state.jobs.get(&job_id)
                     && job.processes.iter().any(|p| p.pid == pid.as_raw() as u32)
                 {
-                    println!("\n[{}] Terminated  {}", job_id, sig);
+                    noteln!("\n[{}] Terminated  {}", job_id, sig);
                 }
             }
             Ok(WaitStatus::Stopped(pid, _sig)) => {
@@ -159,7 +159,7 @@ pub fn wait_for_job(job_id: usize, state: &mut ShellState, fg: bool) -> i32 {
     while let Some(job) = state.jobs.get_mut(&job_id) {
         if job.is_stopped() {
             if fg {
-                println!("\n[{}] Stopped  {}", job.id, job.command);
+                noteln!("\n[{}] Stopped  {}", job.id, job.command);
             }
             break;
         }
@@ -306,7 +306,7 @@ pub fn update_jobs(state: &mut ShellState) {
     for (&id, job) in &mut state.jobs {
         if job.is_done() {
             if !job.reported_done {
-                println!("[{}] Done  {}", id, job.command);
+                noteln!("[{}] Done  {}", id, job.command);
                 job.reported_done = true;
             }
             to_remove.push(id);
@@ -338,7 +338,7 @@ pub fn update_jobs(state: &mut ShellState) {
     for (&id, job) in &mut state.jobs {
         if job.is_done() {
             if !job.reported_done {
-                println!("[{}] Done  {}", id, job.command);
+                noteln!("[{}] Done  {}", id, job.command);
                 job.reported_done = true;
             }
             to_remove.push(id);
