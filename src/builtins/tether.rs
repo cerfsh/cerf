@@ -64,10 +64,19 @@ fn set_tether(args: &[String], state: &mut ShellState, tether: bool) -> i32 {
                         if success == 0 {
                             errln!("cerf: failed to set tether on job {}", id);
                             code = 1;
-                        } else if tether {
-                            noteln!("[{}] tethered", id);
                         } else {
-                            noteln!("[{}] untethered", id);
+                            use std::io::Write;
+                            let stdout = std::io::stdout();
+                            let mut out = stdout.lock();
+                            let label = if tether { "tethered" } else { "untethered" };
+                            if let Err(error) = writeln!(out, "[{}] {}", id, label)
+                                && error.kind() != std::io::ErrorKind::BrokenPipe
+                            {
+                                code = crate::shellio::stdout_exit_for(
+                                    if tether { "job.tether" } else { "job.untether" },
+                                    &error,
+                                );
+                            }
                         }
                     }
                 }
