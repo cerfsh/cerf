@@ -19,22 +19,23 @@ pub fn history_runner(_args: &[String], state: &mut ShellState) -> (ExecutionRes
 /// Prints all recorded history entries, numbered starting from 1.
 pub fn run(state: &ShellState, stdout_redirect: Option<std::fs::File>) -> i32 {
     let entries = &state.history;
+    let result = match stdout_redirect {
+        Some(mut f) => write_entries(&mut f, entries),
+        None => {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            write_entries(&mut out, entries)
+        }
+    };
+    match result {
+        Ok(()) => 0,
+        Err(error) => crate::shellio::stdout_exit_for("sys.history", &error),
+    }
+}
 
-    if let Some(mut f) = stdout_redirect {
-        for (i, entry) in entries.iter().enumerate() {
-            let _ = writeln!(f, "  {}  {}", i + 1, entry);
-        }
-        return 0;
-    }
-    let stdout = std::io::stdout();
-    let mut out = stdout.lock();
+fn write_entries(out: &mut impl Write, entries: &[String]) -> std::io::Result<()> {
     for (i, entry) in entries.iter().enumerate() {
-        if let Err(error) = writeln!(out, "  {}  {}", i + 1, entry) {
-            return crate::shellio::stdout_exit_for("sys.history", &error);
-        }
+        writeln!(out, "  {}  {}", i + 1, entry)?;
     }
-    if let Err(error) = out.flush() {
-        return crate::shellio::stdout_exit_for("sys.history", &error);
-    }
-    0
+    out.flush()
 }
